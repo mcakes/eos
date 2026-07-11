@@ -1,0 +1,38 @@
+[importlinter]
+root_package = eos
+include_external_packages = True
+
+[importlinter:contract:onion]
+name = Onion layers — each layer may import only from layers below it
+type = layers
+layers =
+    eos.composition
+    eos.adapters
+    eos.application
+    eos.ports
+    eos.analytics
+    eos.domain
+
+[importlinter:contract:core-is-pure]
+name = Core carries no I/O or vendor dependencies
+type = forbidden
+source_modules =
+    eos.domain
+    eos.analytics
+    eos.ports
+forbidden_modules =
+    requests
+    httpx
+    yfinance
+    pandas_datareader
+    sqlite3
+    pyarrow
+
+[importlinter:contract:adapters-do-not-see-each-other]
+name = Adapters are independent of one another
+type = independence
+modules =
+    eos.adapters.market_data.yahoo
+    eos.adapters.market_data.fred
+    eos.adapters.market_data.vendor
+    eos.adapters.market_data.parquet
