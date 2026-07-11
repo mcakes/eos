@@ -243,9 +243,18 @@ scores a forecaster against rolling realized covariance. On the data side, a
 Parquet `MarketDataPort` plus a FirstRate CSV→Parquet ingest and a DuckDB query
 helper give eos a real intraday store that composes under the caching decorator.
 
-Deferred second wave (a self-contained stack in `covmgr`, not yet ported): the
-copula/density models, regime calibration, the pair-copula density forecasters,
-and the Hamilton/CLI/artifact-lineage orchestration layer.
+Also built (second wave — the joint-distribution stack): `analytics/copulas`
+(Gaussian, Student-t, Clayton 0°/180°, skew-t, and NMVM copulas with Patton
+time-varying recursions), `analytics/density` (bivariate/multivariate density
+forecasts + empirical KDE/copula grids), the pair-copula density forecasters
+(GARCH and HEAVY marginals) in `analytics/forecasters`, the density scoring track
+in `analytics/evaluation`, `analytics/regime` (NMVM regime calibration), and
+`eos/viz` (matplotlib plotters — density heatmaps, residual grids, tail-dependence,
+regime-coloured scatter; the core is kept render-free by the import contract).
+
+Still deferred (a self-contained stack in `covmgr`, not ported): the
+Hamilton/CLI/artifact-lineage orchestration layer. eos keeps its
+use-case/notebook style; that was an explicit scoping choice, not a gap.
 
 Next: IPCA for loadings that vary with observable characteristics — blocked on
 `ReferenceDataPort` (characteristics + point-in-time membership), the same gap as

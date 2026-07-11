@@ -27,6 +27,7 @@ forbidden_modules =
     pandas_datareader
     sqlite3
     pyarrow
+    matplotlib
 
 [importlinter:contract:adapters-do-not-see-each-other]
 name = Adapters are independent of one another

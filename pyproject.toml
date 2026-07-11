@@ -66,6 +66,8 @@ ignore = ["RUF002", "RUF003"]
 "tests/test_copulas_nmvm*.py" = ["E402"]
 # Same section-import idiom; plus `l` is the conventional OHLC "low" here.
 "tests/test_regime_calibration.py" = ["E402", "E741"]
+# Backend must be set before pyplot import; scenario-grouped imports follow.
+"tests/test_viz_smoke.py" = ["E402"]
 
 [tool.mypy]
 python_version = "3.12"
