@@ -60,6 +60,11 @@ select = ["E", "F", "I", "UP", "B", "SIM", "RUF", "NPY", "PD"]
 # prose-level ambiguous-unicode checks are relaxed.
 ignore = ["RUF002", "RUF003"]
 
+[tool.ruff.lint.per-file-ignores]
+# The NMVM copula tests group their imports by scenario section — a deliberate
+# pytest idiom in the ported suite, not import-at-top sloppiness.
+"tests/test_copulas_nmvm*.py" = ["E402"]
+
 [tool.mypy]
 python_version = "3.12"
 packages = ["eos"]
