@@ -64,6 +64,8 @@ ignore = ["RUF002", "RUF003"]
 # The NMVM copula tests group their imports by scenario section — a deliberate
 # pytest idiom in the ported suite, not import-at-top sloppiness.
 "tests/test_copulas_nmvm*.py" = ["E402"]
+# Same section-import idiom; plus `l` is the conventional OHLC "low" here.
+"tests/test_regime_calibration.py" = ["E402", "E741"]
 
 [tool.mypy]
 python_version = "3.12"
