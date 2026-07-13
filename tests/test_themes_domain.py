@@ -139,6 +139,56 @@ def test_emerging_candidate_detects_fission() -> None:
     assert not fresh.is_fission
 
 
+def test_anchored_theme_rejects_non_positive_anchor_n_obs() -> None:
+    with pytest.raises(ValueError, match="n_obs must be positive"):
+        AnchoredTheme(
+            name="semis",
+            members=("A",),
+            loadings=pd.Series([1.0], index=["A"]),
+            anchored_at=pd.Timestamp("2024-01-02"),
+            anchor_n_obs=0,
+            anchor_eigenvalue=1.0,
+            anchor_squared_overlap=0.5,
+        )
+
+
+def test_theme_health_rejects_non_positive_n_obs() -> None:
+    with pytest.raises(ValueError, match="n_obs must be positive"):
+        _health(n_obs=0)
+
+
+def test_emerging_candidate_rejects_non_positive_n_obs() -> None:
+    with pytest.raises(ValueError, match="n_obs must be positive"):
+        EmergingCandidate(
+            members=("A", "B"),
+            loadings=pd.Series([0.6, 0.8], index=["A", "B"]),
+            as_of=pd.Timestamp("2026-06-30"),
+            n_obs=-1,
+            eigenvalue=1.8,
+            squared_overlap=0.7,
+            detection_threshold=0.3,
+            mean_correlation=0.5,
+            parent_theme=None,
+        )
+
+
+def test_emerging_candidate_rejects_loadings_that_do_not_match_members() -> None:
+    """Set-equal but reordered must also fail: a reordered index would silently
+    line up the wrong loading with the wrong member in any downstream projection."""
+    with pytest.raises(ValueError, match="loadings index must match members"):
+        EmergingCandidate(
+            members=("A", "B"),
+            loadings=pd.Series([0.6, 0.8], index=["B", "A"]),
+            as_of=pd.Timestamp("2026-06-30"),
+            n_obs=120,
+            eigenvalue=1.8,
+            squared_overlap=0.7,
+            detection_threshold=0.3,
+            mean_correlation=0.5,
+            parent_theme=None,
+        )
+
+
 def test_market_context_filters_waning_drifting_and_channels() -> None:
     healthy = _health(name="healthy")
     dissolving = _health(name="dissolving", squared_overlap=None)
@@ -179,3 +229,43 @@ def test_market_context_filters_waning_drifting_and_channels() -> None:
     assert [h.name for h in context.drifting()] == ["rotating"]
     assert len(context.findings("theme_x_theme")) == 1
     assert len(context.significant()) == 1
+
+
+def test_significant_sorts_correctly_when_a_rejected_finding_has_nan_z() -> None:
+    """`z = nan` arises whenever the standard error underneath a two-sample test
+    was degenerate (see `_significance._two_sided`). `sorted(..., key=lambda f:
+    abs(f.z))` does not merely misplace such an element -- because `NaN < x` and
+    `x < NaN` are both False, a single NaN anywhere in the key sequence breaks
+    the comparisons Python's sort relies on and the *entire list* can come back
+    in input order, silently. So the input order here is deliberately not
+    already sorted by |z|, and the NaN sits in the middle, not at either end --
+    the exact shape that defeats a naive sort without raising anything.
+    """
+
+    def _finding(z: float) -> DriftFinding:
+        return DriftFinding(
+            channel="name_to_theme",
+            subject=f"z={z}",
+            delta=0.1,
+            standard_error=0.1,
+            z=z,
+            p_value=0.01,
+            p_adjusted=0.01,
+            rejected=True,
+        )
+
+    findings = (_finding(1.0), _finding(float("nan")), _finding(5.0), _finding(3.0))
+
+    context = MarketContext(
+        as_of=pd.Timestamp("2026-06-30"),
+        health=(),
+        emerging=(),
+        drift=findings,
+        vocabulary=(),
+    )
+
+    result = context.significant()
+    zs = [f.z for f in result]
+
+    assert not any(np.isnan(z) for z in zs), "an unrankable finding must not appear in the set"
+    assert zs == [5.0, 3.0, 1.0]

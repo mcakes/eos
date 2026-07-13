@@ -25,6 +25,7 @@ So waning is two events, never one: *dissolution* (the block stops co-moving) an
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 import numpy as np
@@ -59,6 +60,8 @@ class AnchoredTheme:
                 f"loadings index must match members: "
                 f"{tuple(self.loadings.index)!r} vs {self.members!r}"
             )
+        if self.anchor_n_obs <= 0:
+            raise ValueError("anchor_n_obs must be positive")
 
         norm = float(np.linalg.norm(self.loadings.to_numpy()))
         if norm == 0:
@@ -94,6 +97,10 @@ class ThemeHealth:
     """Angle between the frozen loadings and this window's within-block PC1."""
     angle_ci_low: float
     angle_ci_high: float
+
+    def __post_init__(self) -> None:
+        if self.n_obs <= 0:
+            raise ValueError("n_obs must be positive")
 
     @property
     def is_recoverable(self) -> bool:
@@ -132,6 +139,15 @@ class EmergingCandidate:
     """Set when every member already belongs to one anchored theme — then this is
     not a new theme but that theme *splitting* (semis separating into AI-compute
     and analog). Same detector, different meaning."""
+
+    def __post_init__(self) -> None:
+        if tuple(self.loadings.index) != self.members:
+            raise ValueError(
+                f"loadings index must match members: "
+                f"{tuple(self.loadings.index)!r} vs {self.members!r}"
+            )
+        if self.n_obs <= 0:
+            raise ValueError("n_obs must be positive")
 
     @property
     def size(self) -> int:
@@ -186,10 +202,24 @@ class MarketContext:
         return tuple(f for f in self.drift if f.channel == channel)
 
     def significant(self) -> tuple[DriftFinding, ...]:
-        """Only what survived FDR, strongest first — the reportable set."""
+        """Only what survived FDR, strongest first — the reportable set.
+
+        A finding's `z` is NaN exactly when the standard error underneath it was
+        degenerate (see `_significance._two_sided`) — there is no measurable
+        effect size to rank it against, so it is excluded rather than sorted to
+        either end. This should be belt-and-braces: a NaN `z` only ever comes
+        with a NaN `p_value`, and `benjamini_hochberg` never rejects a NaN
+        p-value, so a NaN-`z` finding should never reach here with
+        `rejected=True` in the first place. But `sorted` does not merely
+        misplace a NaN key — `NaN < x` and `x < NaN` are both False, so a single
+        NaN anywhere in the key sequence breaks the comparisons Python's sort
+        relies on and the *whole list* can silently come back unsorted. Filtering
+        NaN out before sorting removes that failure mode entirely, regardless of
+        whether the upstream invariant ever slips.
+        """
         return tuple(
             sorted(
-                (f for f in self.drift if f.rejected),
+                (f for f in self.drift if f.rejected and not math.isnan(f.z)),
                 key=lambda f: abs(f.z),
                 reverse=True,
             )
