@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 
 from eos.analytics.regression import weighted_ols
+from eos.analytics.returns import exponential_weights
 
 
 def test_unweighted_beta_se_matches_closed_form_ols() -> None:
@@ -70,3 +71,79 @@ def test_beta_se_shrinks_with_sample_size() -> None:
         return float(weighted_ols(y, x).beta_se[0])
 
     assert se_at(2000) == pytest.approx(se_at(500) / 2.0, rel=0.25)
+
+
+def test_residual_vol_matches_closed_form_dof_correction_under_uniform_weights() -> None:
+    """Under equal weights, `residual_vol` must equal `sqrt(RSS / (n - k - 1))` exactly.
+
+    This is the regression guard proving the general dof correction (see the
+    Monte Carlo test below) is a strict generalisation of the textbook formula,
+    not a replacement of it: with `w_i = 1/n`, `1 - trace(gram_inv @ meat)`
+    collapses algebraically to `(n - k - 1) / n`, so `sigma^2 = ss_res / that`
+    equals `RSS / (n - k - 1)` bit-for-bit (`ss_res` being the weighted mean
+    `RSS / n`).
+    """
+    rng = np.random.default_rng(3)
+    n, k = 150, 3
+    x = rng.normal(size=(n, k))
+    beta_true = np.array([1.2, -0.4, 0.6])
+    y = 0.5 + x @ beta_true + rng.normal(scale=0.7, size=n)
+
+    result = weighted_ols(y, x)
+
+    design = np.column_stack([np.ones(n), x])
+    coef, *_ = np.linalg.lstsq(design, y, rcond=None)
+    rss = float(np.sum((y - design @ coef) ** 2))
+    expected_residual_vol = np.sqrt(rss / (n - k - 1))
+
+    assert result.residual_vol == pytest.approx(expected_residual_vol, rel=1e-8)
+
+
+def test_residual_vol_is_unbiased_under_decay_weights_monte_carlo() -> None:
+    """`sigma^2` must be recoverable from repeated sampling under decay weights.
+
+    This is the load-bearing test: it derives the target from first principles
+    (simulate from a *known* `sigma_true`, average the estimator, compare to
+    the truth) rather than by re-deriving what `weighted_ols` computes
+    internally, so it cannot pass merely because implementation and test share
+    a bug.
+
+    Under a short half_life the naive `ss_res * n / (n - k - 1)` correction —
+    valid only for uniform weights — is biased low by several percent, because
+    exponential decay concentrates effective degrees of freedom in the most
+    recent, most heavily weighted observations. The correct unbiased estimator
+    is `ss_res / (1 - trace(gram_inv @ meat))` (see `weighted_ols`). With
+    `half_life=20`, `n=250` the effective sample size is ~58 and the naive
+    estimator's bias is about -4%, roughly 15 Monte Carlo standard errors away
+    from zero at the sample size used here — so this test has real power to
+    catch a regression back to the naive formula.
+    """
+    rng = np.random.default_rng(7)
+    n, k = 250, 2
+    half_life = 20
+    weights = exponential_weights(n, half_life)
+
+    x = rng.normal(size=(n, k))
+    design = np.column_stack([np.ones(n), x])
+    beta_true = np.array([1.0, 0.7, -0.3])
+    sigma_true = 0.4
+
+    n_sims = 4000
+    sigma_sq_hats = np.empty(n_sims)
+    for i in range(n_sims):
+        y = design @ beta_true + rng.normal(scale=sigma_true, size=n)
+        result = weighted_ols(y, x, weights)
+        sigma_sq_hats[i] = result.residual_vol**2
+
+    mc_mean = float(sigma_sq_hats.mean())
+    mc_se = float(sigma_sq_hats.std(ddof=1) / np.sqrt(n_sims))
+    sigma_sq_true = sigma_true**2
+
+    # mc_se here is ~0.0005 (~0.3% of sigma_sq_true); a naive dof correction
+    # is biased low by ~4%, i.e. ~15 mc_se away. 1.5% is comfortably above
+    # Monte Carlo noise and comfortably below the naive bias, so the test is
+    # both stable and has power to catch a regression.
+    assert mc_mean == pytest.approx(sigma_sq_true, rel=0.015), (
+        f"estimator biased: mean sigma^2 hat={mc_mean:.5f} vs true={sigma_sq_true:.5f} "
+        f"(mc_se={mc_se:.5f})"
+    )

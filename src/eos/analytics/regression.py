@@ -74,14 +74,36 @@ def weighted_ols(
     ss_tot = float(w @ (y - y_mean) ** 2)
     r_squared = 1.0 - ss_res / ss_tot if ss_tot > 0 else float("nan")
 
-    # Weighted residual variance, corrected for the k+1 estimated parameters.
-    residual_vol = float(np.sqrt(ss_res * n / (n - k - 1)))
-
-    # Sandwich variance. See the note on OLSResult.beta_se for why the textbook
-    # WLS form is wrong for decay weights.
+    # Sandwich ingredients. See the note on OLSResult.beta_se for why the
+    # textbook WLS form is wrong for decay weights.
     weighted_gram = design.T @ (w[:, None] * design)
     gram_inv = np.linalg.inv(weighted_gram)
     meat = design.T @ (w[:, None] ** 2 * design)
+
+    # Weighted residual variance, corrected for the k+1 estimated parameters.
+    #
+    # `n / (n - k - 1)` is only the right correction under uniform weights.
+    # With normalised weights w (summing to 1) and W = diag(w), the hat matrix
+    # is H = D (D'WD)^-1 D'W. WH is symmetric and H is idempotent, so
+    # E[e'We] = sigma^2 * trace((I-H)'W(I-H)) = sigma^2 * (trace(W) - trace(WH))
+    #         = sigma^2 * (1 - trace(gram_inv @ meat))
+    # (using trace(W) = sum(w) = 1 and trace(WH) = trace(gram_inv @ meat), the
+    # latter via the cyclic property of trace on D'W^2D (D'WD)^-1). So the
+    # unbiased estimate is ss_res / (1 - trace(gram_inv @ meat)), reusing the
+    # gram_inv and meat already computed for the sandwich below — no need to
+    # recompute them. Under exponential decay this shrinks the effective
+    # degrees of freedom well below k+1's worth of the *nominal* n, so this
+    # dof correction ends up materially larger than the naive n/(n-k-1) one;
+    # skipping it understates residual_vol, and thus every beta_se and every
+    # attribution residual_z built on it.
+    #
+    # This reduces exactly to the textbook n/(n-k-1) form when weights are
+    # flat: with w_i = 1/n, gram_inv = n (D'D)^-1 and meat = (D'D)/n^2, so
+    # trace(gram_inv @ meat) = (k+1)/n, giving 1 - (k+1)/n = (n-k-1)/n, and
+    # since ss_res is the weighted mean RSS/n, sigma^2 = RSS/(n-k-1) exactly.
+    dof_factor = 1.0 - float(np.trace(gram_inv @ meat))
+    residual_vol = float(np.sqrt(ss_res / dof_factor))
+
     covariance = residual_vol**2 * (gram_inv @ meat @ gram_inv)
     beta_se = np.sqrt(np.maximum(np.diag(covariance)[1:], 0.0))
 
