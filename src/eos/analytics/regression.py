@@ -24,6 +24,15 @@ class RankDeficient(ValueError):
 @dataclass(frozen=True)
 class OLSResult:
     beta: np.ndarray
+    beta_se: np.ndarray
+    """Standard errors of `beta`, excluding the intercept.
+
+    Under the exponential decay weights this library uses, the errors are
+    homoskedastic and the *weights are not precisions* — so the variance is the
+    sandwich `sigma^2 (D'WD)^-1 (D'W^2 D) (D'WD)^-1`, not the textbook WLS
+    `sigma^2 (D'WD)^-1`. The latter would understate these, and understating
+    them is how a change-detection system starts inventing findings.
+    """
     alpha: float
     residuals: np.ndarray
     r_squared: float
@@ -68,8 +77,17 @@ def weighted_ols(
     # Weighted residual variance, corrected for the k+1 estimated parameters.
     residual_vol = float(np.sqrt(ss_res * n / (n - k - 1)))
 
+    # Sandwich variance. See the note on OLSResult.beta_se for why the textbook
+    # WLS form is wrong for decay weights.
+    weighted_gram = design.T @ (w[:, None] * design)
+    gram_inv = np.linalg.inv(weighted_gram)
+    meat = design.T @ (w[:, None] ** 2 * design)
+    covariance = residual_vol**2 * (gram_inv @ meat @ gram_inv)
+    beta_se = np.sqrt(np.maximum(np.diag(covariance)[1:], 0.0))
+
     return OLSResult(
         beta=coef[1:],
+        beta_se=beta_se,
         alpha=float(coef[0]),
         residuals=residuals,
         r_squared=r_squared,
