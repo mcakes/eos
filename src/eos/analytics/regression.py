@@ -102,6 +102,38 @@ def weighted_ols(
     # trace(gram_inv @ meat) = (k+1)/n, giving 1 - (k+1)/n = (n-k-1)/n, and
     # since ss_res is the weighted mean RSS/n, sigma^2 = RSS/(n-k-1) exactly.
     dof_factor = 1.0 - float(np.trace(gram_inv @ meat))
+
+    # `dof_factor` is, by construction, the effective residual degrees of
+    # freedom expressed as a fraction of the (unit) total weight: under flat
+    # weights it collapses to (n - k - 1) / n exactly (see the derivation
+    # above). Scaling back up by n gives `n_eff_residual`, the weighted
+    # generalisation of the classical residual dof n - k - 1 — and the old,
+    # weight-blind `n <= k + 1` guard above is exactly the statement
+    # "n_eff_residual >= 1" for flat weights, since there it reduces to
+    # n - k - 1. Concentrated weights (a short half_life relative to k, or a
+    # handful of rows carrying nearly all the weight) shrink n_eff_residual
+    # well below what the raw observation count promises, all the way to
+    # zero or below given float error; a naive n/(n-k-1)-style guard on n
+    # alone is blind to that and would let the sqrt below either explode
+    # silently (dof_factor near zero) or divide by zero (dof_factor == 0).
+    # There is no dof_factor > 0 threshold: below one effective residual
+    # degree of freedom, sigma^2 has nothing left to average over, so this
+    # must raise before the division, not clip after it.
+    #
+    # The 1e-6 slack below is not part of the statistical criterion — it only
+    # absorbs the float64 roundoff in `trace(gram_inv @ meat)` (a matrix
+    # inverse feeding a matrix product), which can land n_eff_residual a
+    # sliver under an exact integer such as 1.0 for a case that is genuinely
+    # fine (e.g. the flat-weight minimum n = k + 2). Real degeneracies from
+    # weight concentration miss the floor by much more than this.
+    n_eff_residual = dof_factor * n
+    if n_eff_residual < 1.0 - 1e-6:
+        raise ValueError(
+            f"weights concentrate on too few observations to estimate {k} factors "
+            f"plus an intercept: effective residual degrees of freedom is "
+            f"{n_eff_residual:.3g} (need >= 1). Use a longer half_life or more data."
+        )
+
     residual_vol = float(np.sqrt(ss_res / dof_factor))
 
     covariance = residual_vol**2 * (gram_inv @ meat @ gram_inv)

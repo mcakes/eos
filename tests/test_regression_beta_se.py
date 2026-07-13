@@ -99,6 +99,86 @@ def test_residual_vol_matches_closed_form_dof_correction_under_uniform_weights()
     assert result.residual_vol == pytest.approx(expected_residual_vol, rel=1e-8)
 
 
+def test_extreme_weight_concentration_raises_instead_of_crashing() -> None:
+    """A half_life so short it puts (near-)all weight on a handful of rows must
+    raise, not divide by zero.
+
+    With `half_life=0.1` over `n=100` observations, weight decays by half every
+    tenth of a period, so only the last few rows carry any weight at all — the
+    dof correction's `1 - trace(gram_inv @ meat)` collapses to (numerically)
+    zero. Before this guard existed, that produced an unhandled
+    ZeroDivisionError deep inside `np.sqrt(ss_res / dof_factor)`.
+    """
+    rng = np.random.default_rng(11)
+    n, k = 100, 3
+    x = rng.normal(size=(n, k))
+    y = 1.0 + x @ np.array([0.5, -0.2, 0.1]) + rng.normal(scale=0.3, size=n)
+    weights = exponential_weights(n, 0.1)
+
+    with pytest.raises(ValueError, match="observations"):
+        weighted_ols(y, x, weights)
+
+
+def test_moderate_weight_concentration_raises_rather_than_returning_inflated_se() -> None:
+    """Below one effective residual degree of freedom, the variance estimate is
+    not just noisy, it is statistically undefined — there is nothing left to
+    average over. This must raise before ever reaching `beta_se`.
+
+    `n_eff_residual := dof_factor * n` is the weighted generalisation of the
+    classical residual dof `n - k - 1` (they're algebraically identical under
+    flat weights — see the closed-form test above). The old, weight-blind
+    guard demanded `n - k - 1 >= 1`; its natural generalisation demands
+    `n_eff_residual >= 1`. With `half_life=0.3`, `n=100`, `k=3`, weight decays
+    by half every 0.3 periods, so effectively only ~1-2 of the 100 rows carry
+    any weight — nowhere near enough to spend 4 degrees of freedom on an
+    intercept and 3 slopes and still have one left for the residual.
+    """
+    rng = np.random.default_rng(12)
+    n, k = 100, 3
+    x = rng.normal(size=(n, k))
+    y = 1.0 + x @ np.array([0.5, -0.2, 0.1]) + rng.normal(scale=0.3, size=n)
+    weights = exponential_weights(n, 0.3)
+
+    with pytest.raises(ValueError) as exc_info:
+        weighted_ols(y, x, weights)
+
+    message = str(exc_info.value)
+    assert "observations" in message or "weight" in message, (
+        f"error should name the real problem (weight concentration), got: {message!r}"
+    )
+
+
+def test_library_defaults_and_uniform_weights_are_nowhere_near_the_guard() -> None:
+    """Regression guard: the guard above must not fire on legitimate usage.
+
+    `attribute_move`'s actual defaults are `half_life=63`, `n=252` (a trading
+    year). With `k` in the low single digits, effective residual dof there is
+    in the hundreds — three orders of magnitude clear of the `>= 1` floor.
+    Equal weights at the smallest n the shape guard (`n <= k + 1`) already
+    allows (`n = k + 2`) sit *exactly* on the new floor (`n_eff_residual =
+    n - k - 1 = 1`), which is deliberate: the new guard should reject nothing
+    the old one didn't already forbid via the shape check.
+    """
+    rng = np.random.default_rng(13)
+
+    n, k = 252, 3
+    x = rng.normal(size=(n, k))
+    y = 1.0 + x @ np.array([0.5, -0.2, 0.1]) + rng.normal(scale=0.3, size=n)
+    weights = exponential_weights(n, 63)
+    result = weighted_ols(y, x, weights)
+    assert np.isfinite(result.residual_vol)
+    assert np.all(np.isfinite(result.beta_se))
+
+    # Boundary case: n = k + 2 under flat weights gives exactly 1 residual dof.
+    n_boundary, k_boundary = 5, 3
+    x_boundary = rng.normal(size=(n_boundary, k_boundary))
+    y_boundary = (
+        1.0 + x_boundary @ np.array([0.5, -0.2, 0.1]) + rng.normal(scale=0.1, size=n_boundary)
+    )
+    boundary_result = weighted_ols(y_boundary, x_boundary)
+    assert np.isfinite(boundary_result.residual_vol)
+
+
 def test_residual_vol_is_unbiased_under_decay_weights_monte_carlo() -> None:
     """`sigma^2` must be recoverable from repeated sampling under decay weights.
 
