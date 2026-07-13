@@ -68,6 +68,17 @@ the entire point. So:
    changes, so the series is comparable across time and across regimes. It is a
    fixed portfolio, not a moving target.
 
+**The panel must be devolatised at the boundary.** Every public entry point in
+`eos.analytics.themes` requires `ReturnKind.STANDARDISED` and raises otherwise. The
+panel is standardised *once*, up front, by `estimators.volatility.devolatise` —
+which is causal (one-step-ahead EWMA, `.shift(1)`, no look-ahead).
+
+This is not a formality. If instead each window re-standardised its own slice, the
+effective weight on name `i` would become `loading_i / sigma_i,window` and would
+drift with volatility. The loadings would still *look* frozen while the portfolio
+they describe quietly changed underneath — and "a fixed portfolio, not a moving
+target", the claim the entire layer rests on, would be false.
+
 Theme identity is therefore stable **by construction**. There is no cluster
 matching / tracking problem, because clusters are never re-derived.
 
