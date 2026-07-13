@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 
 from eos.analytics.themes._significance import (
+    _pc1,
     benjamini_hochberg,
     beta_delta_test,
     bootstrap_angle_ci,
@@ -87,6 +88,26 @@ def test_benjamini_hochberg_finds_planted_signal() -> None:
     assert not rejected[10:].any()
 
 
+def test_benjamini_hochberg_rejects_the_full_stepup_prefix_not_just_survivors() -> None:
+    """Step-up, not pointwise: BH rejects everything up to the LAST rank that
+    clears its threshold, not merely the ranks that individually clear it.
+
+    A common bug implements the pointwise mask `p_(k) <= k*q/m` and stops
+    there, which under-rejects whenever that mask has a gap — a rank that
+    fails its own threshold but sits below a later rank that passes. This
+    fixture is built by hand (m=20, q=0.10) so that rank 2 is exactly such a
+    gap: it fails `p_(2) <= 2*0.10/20 = 0.01` (p_(2) = 0.012), but rank 3
+    passes `p_(3) <= 3*0.10/20 = 0.015` (p_(3) = 0.014), so correct step-up BH
+    must reject ranks 1-3 as a block. A pointwise implementation rejects only
+    ranks 1 and 3, silently dropping rank 2 — verified against a local
+    pointwise variant before this assertion was written.
+    """
+    p = np.array([0.001, 0.012, 0.014, *np.linspace(0.5, 0.99, 17)])
+    rejected, _ = benjamini_hochberg(p, q=0.10)
+    expected = np.array([True, True, True, *([False] * 17)])
+    np.testing.assert_array_equal(rejected, expected)
+
+
 def test_benjamini_hochberg_adjusted_values_are_monotone_and_bounded() -> None:
     rng = np.random.default_rng(2)
     p = np.sort(rng.uniform(size=100))
@@ -139,3 +160,66 @@ def test_bootstrap_angle_ci_excludes_zero_for_a_rotated_block() -> None:
 
     low, _ = bootstrap_angle_ci(window, frozen, n_boot=200, seed=0)
     assert low > 15.0, f"rotated block not flagged: lower bound {low:.1f} degrees"
+
+
+def _iid_row_bootstrap_angle_ci(
+    window: np.ndarray,
+    frozen: np.ndarray,
+    *,
+    n_boot: int = 500,
+    alpha: float = 0.05,
+    seed: int = 0,
+) -> tuple[float, float]:
+    """The known-wrong baseline: resamples individual rows instead of blocks.
+
+    Reference implementation for `test_bootstrap_angle_ci_is_wider_than_iid...`
+    below, NOT a test of the module. It exists to give that test a concrete
+    "too tight" CI to compare against, mirroring exactly the bug
+    `bootstrap_angle_ci`'s block resampling is meant to prevent.
+    """
+    rows, _ = window.shape
+    rng = np.random.default_rng(seed)
+    angles = np.empty(n_boot)
+    for i in range(n_boot):
+        idx = rng.integers(0, rows, size=rows)
+        angles[i] = subspace_angle_degrees(_pc1(window[idx]), frozen)
+    low, high = np.quantile(angles, [alpha / 2.0, 1.0 - alpha / 2.0])
+    return float(low), float(high)
+
+
+def test_bootstrap_angle_ci_is_wider_than_iid_resampling_under_serial_dependence() -> None:
+    """The whole reason this is a *block* bootstrap and not a row bootstrap.
+
+    Both existing bootstrap tests above build `window` from independent daily
+    draws, which have no serial dependence for a block bootstrap to protect
+    against — an i.i.d.-row bootstrap passes them unchanged. Here the driving
+    factor is a strongly persistent AR(1) (phi=0.98), so the effective sample
+    size is far below the row count: a day tells you almost nothing that its
+    neighbours didn't already. A correct circular-block bootstrap preserves
+    that dependence and must produce a materially wider CI than resampling
+    individual rows, which treats every day as fresh information. If the
+    module's block resampling were silently swapped for row resampling, the
+    two CIs would coincide and this assertion would fail (checked directly:
+    see task-2-report.md).
+    """
+    rng = np.random.default_rng(1)
+    n_obs, n_names, phi = 1000, 6, 0.98
+    frozen = np.ones(n_names) / np.sqrt(n_names)
+
+    innovations = rng.normal(size=n_obs)
+    factor = np.empty(n_obs)
+    factor[0] = innovations[0]
+    for t in range(1, n_obs):
+        factor[t] = phi * factor[t - 1] + np.sqrt(1 - phi**2) * innovations[t]
+    window = np.outer(factor, frozen) * 1.0 + rng.normal(size=(n_obs, n_names)) * 1.5
+
+    low_block, high_block = bootstrap_angle_ci(window, frozen, n_boot=500, seed=0)
+    low_iid, high_iid = _iid_row_bootstrap_angle_ci(window, frozen, n_boot=500, seed=0)
+
+    width_block = high_block - low_block
+    width_iid = high_iid - low_iid
+    assert width_block > 1.15 * width_iid, (
+        f"block CI ({width_block:.1f} degrees) is not materially wider than "
+        f"the i.i.d.-row CI ({width_iid:.1f} degrees) under strong serial "
+        "dependence; block resampling is not doing its job"
+    )
