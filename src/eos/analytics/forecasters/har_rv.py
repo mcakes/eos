@@ -16,7 +16,7 @@ without changing the coefficients (filter-only mode).
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterable
+from collections.abc import Hashable, Iterable
 from dataclasses import dataclass
 
 import numpy as np
@@ -35,7 +35,7 @@ log = logging.getLogger(__name__)
 class _FittedHARRV:
     coefficients: np.ndarray         # (p, p, 4) — per-cell [β_0, β_d, β_w, β_m]
     cov_history: np.ndarray          # (n_obs, p, p)
-    symbols: tuple[str, ...]
+    symbols: tuple[Hashable, ...]
     window_d: int
     window_w: int
     window_m: int
@@ -74,7 +74,7 @@ class HARRVForecaster:
         if not materialised:
             raise ValueError("cov series is empty")
         first_cov = materialised[0][1]
-        symbols = tuple(str(c) for c in first_cov.columns)
+        symbols = tuple(first_cov.columns)
         p = len(symbols)
 
         history = np.empty((len(materialised), p, p), dtype=float)

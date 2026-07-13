@@ -15,7 +15,7 @@ import pandas as pd
 import yfinance as yf
 
 from eos.adapters.symbology import YahooSymbology
-from eos.domain.instruments import AssetClass, InstrumentId
+from eos.domain.instruments import AssetClass
 from eos.domain.panels import BarField, BarPanel
 from eos.domain.timeframe import DateRange, Frequency
 from eos.ports.market_data import Capabilities, MarketDataError
@@ -65,12 +65,12 @@ class YahooMarketData:
 
     def bars(
         self,
-        instruments: Sequence[InstrumentId],
+        instruments: Sequence[str],
         window: DateRange,
         frequency: Frequency,
         fields: Sequence[BarField] = (BarField.CLOSE,),
     ) -> BarPanel:
-        CAPABILITIES.check(instruments, frequency, window)
+        CAPABILITIES.check(frequency, window)
         unknown = set(fields) - CAPABILITIES.fields
         if unknown:
             raise MarketDataError(f"Yahoo does not serve fields {sorted(unknown)}")
@@ -97,7 +97,7 @@ class YahooMarketData:
             raw.columns = pd.MultiIndex.from_product([list(tickers), raw.columns])
 
         wanted = set(fields)
-        columns: dict[tuple[InstrumentId, BarField], pd.Series] = {}
+        columns: dict[tuple[str, BarField], pd.Series] = {}
         for ticker, instrument in tickers.items():
             if ticker not in raw.columns.get_level_values(0):
                 raise MarketDataError(f"Yahoo returned no data for {instrument} ({ticker})")

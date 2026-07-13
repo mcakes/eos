@@ -14,11 +14,10 @@ from eos.analytics.forecasters.bottom_up_rc import BottomUpRCForecaster
 from eos.analytics.forecasters.bottom_up_rc_path import (
     BottomUpRCPathForecaster,
 )
-from eos.domain.instruments import InstrumentId, equity, index
 from eos.domain.reference import IndexComposition
 
-_IDX_A = index("IDX_A")
-_IDX_B = index("IDX_B")
+_IDX_A = "IDX_A"
+_IDX_B = "IDX_B"
 
 
 def _make_returns(
@@ -26,12 +25,12 @@ def _make_returns(
 ) -> pd.DataFrame:
     return pd.DataFrame(
         rng.standard_normal((t, n)),
-        columns=[equity(f"C{i}") for i in range(n)],
+        columns=[f"C{i}" for i in range(n)],
         index=pd.date_range(start, periods=t, freq="min", tz="UTC"),
     )
 
 
-def _make_composition(constituents: list[InstrumentId]) -> IndexComposition:
+def _make_composition(constituents: list[str]) -> IndexComposition:
     n = len(constituents)
     half = n // 2
     weights = pd.DataFrame(
@@ -52,7 +51,7 @@ def _fit_on(returns: pd.DataFrame) -> object:
 def test_satisfies_path_forecaster_protocol() -> None:
     forecaster = BottomUpRCPathForecaster(
         cov_estimator=EigenvalueClippedCovariance(),
-        composition=_make_composition([equity(f"C{i}") for i in range(6)]),
+        composition=_make_composition([f"C{i}" for i in range(6)]),
         period="1D",
         refit_window=200,
     )
@@ -144,7 +143,7 @@ def test_rejects_wrong_fit_type() -> None:
     test_obs = _make_returns(rng, t=20, n=6, start="2024-01-03 09:30")
     forecaster = BottomUpRCPathForecaster(
         cov_estimator=EigenvalueClippedCovariance(),
-        composition=_make_composition([equity(f"C{i}") for i in range(6)]),
+        composition=_make_composition([f"C{i}" for i in range(6)]),
         period="1D",
         refit_window=200,
     )
@@ -164,7 +163,7 @@ def test_rejects_column_mismatch() -> None:
     fit = _fit_on(train)
     bad_obs = pd.DataFrame(
         rng.standard_normal((10, 6)),
-        columns=[equity(f"X{i}") for i in range(6)],
+        columns=[f"X{i}" for i in range(6)],
         index=pd.date_range("2024-01-03 09:30", periods=10, freq="min", tz="UTC"),
     )
     forecaster = BottomUpRCPathForecaster(

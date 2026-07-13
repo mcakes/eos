@@ -10,17 +10,15 @@ len(panel)`); no trading-calendar reconstruction is attempted.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import cast
 
 import numpy as np
 
-from eos.domain.instruments import InstrumentId
 from eos.domain.panels import Panel
 
 
 @dataclass(frozen=True)
 class GapReport:
-    instrument: InstrumentId
+    instrument: str
     expected_bars: int
     missing_bars: int
     longest_gap_bars: int
@@ -48,7 +46,7 @@ def report_gaps(panel: Panel) -> list[GapReport]:
         mask = frame[col].isna().to_numpy()
         reports.append(
             GapReport(
-                instrument=cast("InstrumentId", col),
+                instrument=col,
                 expected_bars=expected,
                 missing_bars=int(mask.sum()),
                 longest_gap_bars=_longest_run_of_true(mask),

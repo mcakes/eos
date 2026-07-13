@@ -10,6 +10,7 @@ import math
 
 import numpy as np
 import pandas as pd
+from scipy.integrate import quad
 
 from eos.analytics.copulas.base import BivariateCopula
 from eos.analytics.density.pairwise import BivariateDensityForecast
@@ -94,7 +95,16 @@ def model_tail_dependence(
 ) -> pd.DataFrame:
     """Constant lambda_lower / lambda_upper from the copula, broadcast
     across `quantiles`. Same schema as `empirical_tail_dependence` so the
-    two can be plotted on the same axes."""
+    two can be plotted on the same axes.
+
+    Note what this is and is not. lambda is the *limit* as q -> 0, so this is a
+    horizontal asymptote, not a prediction of the empirical curve at any given
+    q. The empirical curve approaches it from above, often slowly — a Gaussian
+    copula with rho=0.6 has lambda=0 but still shows an empirical lambda_hat of
+    ~0.19 at q=0.01. Comparing the two at a finite q therefore compares
+    different quantities. `model_joint_exceedance` is the like-for-like
+    counterpart.
+    """
     q = _validate_quantiles(quantiles)
     lam_l = float(copula.lower_tail_dependence())
     lam_u = float(copula.upper_tail_dependence())
@@ -102,4 +112,53 @@ def model_tail_dependence(
         "q": q,
         "lambda_lower": np.full(q.shape, lam_l),
         "lambda_upper": np.full(q.shape, lam_u),
+    })
+
+
+def model_joint_exceedance(
+    copula: BivariateCopula,
+    *,
+    quantiles: np.ndarray = _DEFAULT_QUANTILES,
+) -> pd.DataFrame:
+    """Model-implied P(V <= q | U <= q) and P(V > 1-q | U > 1-q) at each q.
+
+    This is the finite-threshold quantity `empirical_tail_dependence` estimates
+    from data, so the two *are* directly comparable at every q — which
+    `model_tail_dependence` (an asymptote) is not. It is also comparable across
+    families, which a per-family Monte Carlo estimate at a private default
+    threshold is not.
+
+    Computed exactly, by quadrature of the copula's own h-function:
+
+        C(q, q)             = int_0^q      h(q | s)       ds
+        P(U>1-q, V>1-q)     = int_{1-q}^1  [1 - h(1-q|s)] ds
+
+    and each divided by q. No sampling, so no seed and no Monte Carlo error.
+    The upper integral is written as int[1 - h] rather than the textbook
+    1 - 2u + C(u, u) because the latter subtracts two quantities that both tend
+    to 1 and loses the signal to cancellation for small q.
+
+    Requires a working h-function, so it does not support `SkewTCopula` (whose
+    density is not a copula density — see `skew_t.py`).
+    """
+    q = _validate_quantiles(quantiles)
+
+    def _h(u: float, s: float) -> float:
+        return float(copula.h_func(np.array([u]), np.array([s]), given="b")[0])
+
+    lower, upper = [], []
+    for qi in q:
+        qf = float(qi)
+        hi = 1.0 - qf
+        # Bind qf/hi as defaults: quad consumes each lambda immediately, but a
+        # late-binding closure over the loop variable is a trap either way.
+        joint_lo, _ = quad(lambda s, u=qf: _h(u, s), 0.0, qf, limit=200)
+        joint_hi, _ = quad(lambda s, u=hi: 1.0 - _h(u, s), hi, 1.0, limit=200)
+        lower.append(joint_lo / qf)
+        upper.append(joint_hi / qf)
+
+    return pd.DataFrame({
+        "q": q,
+        "lambda_lower": np.asarray(lower, dtype=float),
+        "lambda_upper": np.asarray(upper, dtype=float),
     })

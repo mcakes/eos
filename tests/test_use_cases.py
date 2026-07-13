@@ -3,7 +3,6 @@ from __future__ import annotations
 import pytest
 
 from eos.application.use_cases.attribute_move import AttributeMove, AttributeMoveRequest
-from eos.domain.instruments import equity
 from tests.conftest import MARKET, TARGET, TECH, TRUE_BETAS, FakeMarketData
 
 
@@ -60,7 +59,7 @@ def test_target_cannot_be_its_own_factor(fake_market: FakeMarketData) -> None:
 
 def test_unknown_instrument_fails_loudly(fake_market: FakeMarketData) -> None:
     with pytest.raises(KeyError):
-        AttributeMove(fake_market)(_request(fake_market, factors={"nope": equity("MISSING")}))
+        AttributeMove(fake_market)(_request(fake_market, factors={"nope": "MISSING"}))
 
 
 def test_non_trading_day_fails_loudly(fake_market: FakeMarketData) -> None:

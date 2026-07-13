@@ -20,6 +20,7 @@ from pathlib import Path
 from eos.adapters.market_data.cache import CachingMarketData
 from eos.adapters.market_data.fred import FredMarketData
 from eos.adapters.market_data.parquet import ParquetMarketData
+from eos.adapters.market_data.reference_data import StaticReferenceData
 from eos.adapters.market_data.routing import RoutingMarketData
 from eos.adapters.market_data.synthetic import SyntheticIntradayMarketData
 from eos.adapters.market_data.yahoo import YahooMarketData
@@ -36,8 +37,13 @@ def build_market_data(settings: Settings | None = None) -> MarketDataPort:
         source: MarketDataPort = VendorMarketData()
     else:
         # FRED first: it is the specialist for MACRO, and routing takes the
-        # first backend that admits the instrument.
-        source = RoutingMarketData([FredMarketData(), YahooMarketData()])
+        # first backend that admits the instrument. Routing resolves each symbol's
+        # asset class through the reference-data port — static at home, the vendor
+        # security master at work.
+        reference_data = StaticReferenceData()
+        source = RoutingMarketData(
+            [FredMarketData(), YahooMarketData()], reference_data
+        )
         source = SyntheticIntradayMarketData(source, seed=settings.synthetic_seed)
 
     return CachingMarketData(source, settings.cache_dir, refresh=settings.cache_refresh)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Hashable
 from dataclasses import dataclass
 
 import numpy as np
@@ -46,7 +47,7 @@ class _FittedDCC:
     # Marginal model state
     marginal_params: list[GARCHParams]
 
-    symbols: tuple[str, ...]
+    symbols: tuple[Hashable, ...]
 
 
 class DCCGARCH:
@@ -71,14 +72,14 @@ class DCCGARCH:
         if not np.isfinite(returns.to_numpy(dtype=float)).all():
             raise ValueError("returns must be finite (no NaN/inf)")
 
-        labels = list(returns.columns)  # InstrumentId — vendor-neutral identity
-        symbols = tuple(str(c) for c in returns.columns)  # str keys for GARCH plumbing
+        labels = list(returns.columns)  # the symbols — vendor-neutral identity
+        garch_names = tuple(str(c) for c in returns.columns)  # str keys for GARCH plumbing
 
         # Step 1: per-instrument GARCH(1,1) Gaussian
         marginal_params: list[GARCHParams] = []
         std_residuals = np.zeros((n_obs, n_assets))
         h = np.zeros((n_obs, n_assets))
-        for j, sym in enumerate(symbols):
+        for j, sym in enumerate(garch_names):
             mfit = fit_garch_marginal(returns.iloc[:, j], symbol=sym)
             marginal_params.append(mfit.params)
             std_residuals[:, j] = mfit.std_residuals
@@ -126,5 +127,5 @@ class DCCGARCH:
             h_last=h_last,
             z_last=z_last,
             marginal_params=marginal_params,
-            symbols=symbols,
+            symbols=tuple(labels),  # identity, so the filter guard matches by symbol
         )

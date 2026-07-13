@@ -17,7 +17,6 @@ from eos.analytics.attribution import attribute, training_window
 from eos.analytics.factor_models.observed import fit_orthogonaliser, observed_factors
 from eos.analytics.returns import log_returns
 from eos.domain.factors import Attribution, FactorReturns
-from eos.domain.instruments import InstrumentId
 from eos.domain.panels import BarField
 from eos.domain.timeframe import DateRange, Frequency
 from eos.ports.market_data import MarketDataPort
@@ -25,8 +24,8 @@ from eos.ports.market_data import MarketDataPort
 
 @dataclass(frozen=True)
 class AttributeMoveRequest:
-    target: InstrumentId
-    factors: Mapping[str, InstrumentId]
+    target: str
+    factors: Mapping[str, str]
     as_of: date
     lookback: int = 252
     half_life: int | None = 63

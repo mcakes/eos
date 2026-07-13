@@ -12,7 +12,6 @@ from eos.analytics.factor_models.clustered import (
     hierarchical_clustering,
 )
 from eos.analytics.factor_models.statistical import fit_pca
-from eos.domain.instruments import equity
 from eos.domain.matrices import CorrelationMethod
 from eos.domain.panels import ReturnPanel
 from eos.domain.timeframe import Frequency
@@ -23,7 +22,7 @@ def _panel(data: np.ndarray) -> ReturnPanel:
         frame=pd.DataFrame(
             data,
             index=pd.bdate_range("2020-01-01", periods=len(data)),
-            columns=[equity(f"S{i:03d}") for i in range(data.shape[1])],
+            columns=[f"S{i:03d}" for i in range(data.shape[1])],
         ),
         frequency=Frequency.DAILY,
     )
@@ -76,8 +75,8 @@ def _recovers_blocks(labels: pd.Series, blocks: list[list[int]]) -> bool:
 def test_correlation_distance_endpoints() -> None:
     frame = pd.DataFrame(
         np.eye(3),
-        index=[equity("A"), equity("B"), equity("C")],
-        columns=[equity("A"), equity("B"), equity("C")],
+        index=["A", "B", "C"],
+        columns=["A", "B", "C"],
     )
     from eos.domain.matrices import CorrelationMatrix
 
@@ -90,7 +89,7 @@ def test_correlation_distance_endpoints() -> None:
 def test_correlation_distance_is_zero_for_identical_and_two_for_opposite() -> None:
     from eos.domain.matrices import CorrelationMatrix
 
-    labels = [equity("A"), equity("B")]
+    labels = ["A", "B"]
     perfect = CorrelationMatrix(
         frame=pd.DataFrame([[1.0, 1.0], [1.0, 1.0]], index=labels, columns=labels),
         n_obs=100,

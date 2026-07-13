@@ -19,7 +19,6 @@ from eos.analytics.factor_models.statistical import fit_pca
 from eos.analytics.regression import RankDeficient, weighted_ols
 from eos.analytics.returns import exponential_weights, log_returns
 from eos.domain.factors import FactorReturns
-from eos.domain.instruments import equity
 from eos.domain.panels import PricePanel, ReturnKind, ReturnPanel
 from eos.domain.timeframe import Frequency
 from tests.conftest import MARKET, TARGET, TECH, TRUE_BETAS, FakeMarketData
@@ -28,12 +27,12 @@ from tests.conftest import MARKET, TARGET, TECH, TRUE_BETAS, FakeMarketData
 def test_log_returns_are_additive_over_time() -> None:
     index = pd.bdate_range("2024-01-01", periods=5)
     prices = PricePanel(
-        frame=pd.DataFrame({equity("A"): [100.0, 110.0, 99.0, 120.0, 130.0]}, index=index),
+        frame=pd.DataFrame({"A": [100.0, 110.0, 99.0, 120.0, 130.0]}, index=index),
         frequency=Frequency.DAILY,
     )
     returns = log_returns(prices)
     assert returns.kind is ReturnKind.LOG
-    total = returns.frame[equity("A")].sum()
+    total = returns.frame["A"].sum()
     assert total == pytest.approx(np.log(130.0 / 100.0))
 
 
@@ -263,7 +262,7 @@ def _wide_panel(n_obs: int = 500, n_assets: int = 40, seed: int = 3) -> ReturnPa
         frame=pd.DataFrame(
             data,
             index=pd.bdate_range("2022-01-03", periods=n_obs),
-            columns=[equity(f"S{i:03d}") for i in range(n_assets)],
+            columns=[f"S{i:03d}" for i in range(n_assets)],
         ),
         frequency=Frequency.DAILY,
     )

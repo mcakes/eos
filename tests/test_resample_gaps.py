@@ -8,7 +8,6 @@ import pytest
 
 from eos.analytics.gaps import report_gaps
 from eos.analytics.resample import resample_prices, resample_returns
-from eos.domain.instruments import equity
 from eos.domain.panels import PricePanel, ReturnKind, ReturnPanel
 from eos.domain.timeframe import Frequency
 
@@ -18,7 +17,7 @@ def _minute_index(n: int) -> pd.DatetimeIndex:
 
 
 def test_resample_prices_takes_last_in_bar() -> None:
-    ids = [equity("A"), equity("B")]
+    ids = ["A", "B"]
     frame = pd.DataFrame(
         np.arange(10, dtype=float).reshape(5, 2), index=_minute_index(5), columns=ids
     )
@@ -31,7 +30,7 @@ def test_resample_prices_takes_last_in_bar() -> None:
 
 
 def test_resample_returns_sums_log_returns() -> None:
-    ids = [equity("A")]
+    ids = ["A"]
     frame = pd.DataFrame(
         [[0.01], [0.02], [-0.01], [0.03], [0.00]], index=_minute_index(5), columns=ids
     )
@@ -42,7 +41,7 @@ def test_resample_returns_sums_log_returns() -> None:
 
 
 def test_resample_returns_rejects_non_log() -> None:
-    ids = [equity("A")]
+    ids = ["A"]
     frame = pd.DataFrame([[0.01], [0.02]], index=_minute_index(2), columns=ids)
     returns = ReturnPanel(frame=frame, frequency=Frequency.MINUTE_1, kind=ReturnKind.SIMPLE)
     with pytest.raises(ValueError, match="log returns"):
@@ -50,7 +49,7 @@ def test_resample_returns_rejects_non_log() -> None:
 
 
 def test_report_gaps_counts_missing_and_longest_run() -> None:
-    ids = [equity("A"), equity("B")]
+    ids = ["A", "B"]
     frame = pd.DataFrame(
         {
             ids[0]: [1.0, np.nan, np.nan, 4.0, 5.0],

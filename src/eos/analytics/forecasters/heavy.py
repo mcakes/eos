@@ -7,7 +7,7 @@ held fixed at training-end values; only the state rolls in `update()`.
 """
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Hashable, Iterable
 from dataclasses import dataclass
 
 import numpy as np
@@ -55,7 +55,7 @@ class _FittedHEAVY:
     rc_history: np.ndarray
     daily_returns_history: np.ndarray
 
-    symbols: tuple[str, ...]
+    symbols: tuple[Hashable, ...]
 
 
 class HEAVYForecaster:
@@ -89,7 +89,7 @@ class HEAVYForecaster:
                 f"{self._min_observations} observations, got {len(daily_returns)}"
             )
 
-        symbols = tuple(str(c) for c in daily_returns.columns)
+        symbols = tuple(daily_returns.columns)
         p = len(symbols)
         n = len(daily_returns)
 

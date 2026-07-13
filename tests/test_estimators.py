@@ -6,14 +6,13 @@ import pytest
 
 from eos.analytics.estimators.correlation import correlation, nearest_correlation
 from eos.analytics.estimators.volatility import devolatise, ewma_volatility
-from eos.domain.instruments import equity
 from eos.domain.matrices import CorrelationMatrix, CorrelationMethod
 from eos.domain.panels import ReturnKind, ReturnPanel
 from eos.domain.timeframe import Frequency
 
 
 def _panel(data: np.ndarray, names: list[str] | None = None) -> ReturnPanel:
-    columns = [equity(n) for n in (names or [f"A{i}" for i in range(data.shape[1])])]
+    columns = [n for n in (names or [f"A{i}" for i in range(data.shape[1])])]
     return ReturnPanel(
         frame=pd.DataFrame(
             data, index=pd.bdate_range("2020-01-01", periods=len(data)), columns=columns

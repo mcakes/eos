@@ -11,12 +11,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date
-from typing import cast
 
 import numpy as np
 import pandas as pd
-
-from eos.domain.instruments import InstrumentId
 
 
 @dataclass(frozen=True)
@@ -33,12 +30,12 @@ class IndexComposition:
 
     def __post_init__(self) -> None:
         weights = self.weights
-        bad_rows = [i for i in weights.index if not isinstance(i, InstrumentId)]
+        bad_rows = [i for i in weights.index if not isinstance(i, str)]
         if bad_rows:
-            raise TypeError(f"constituent labels must be InstrumentId, got {bad_rows[:3]}")
-        bad_cols = [c for c in weights.columns if not isinstance(c, InstrumentId)]
+            raise TypeError(f"constituent labels must be str symbols, got {bad_rows[:3]}")
+        bad_cols = [c for c in weights.columns if not isinstance(c, str)]
         if bad_cols:
-            raise TypeError(f"index labels must be InstrumentId, got {bad_cols[:3]}")
+            raise TypeError(f"index labels must be str symbols, got {bad_cols[:3]}")
         if weights.empty:
             raise ValueError("IndexComposition weights must be non-empty")
         sums = weights.to_numpy().sum(axis=0)
@@ -49,9 +46,9 @@ class IndexComposition:
         object.__setattr__(self, "weights", weights.astype("float64"))
 
     @property
-    def constituents(self) -> tuple[InstrumentId, ...]:
-        return tuple(cast("list[InstrumentId]", self.weights.index.tolist()))
+    def constituents(self) -> tuple[str, ...]:
+        return tuple(self.weights.index.tolist())
 
     @property
-    def indices(self) -> tuple[InstrumentId, ...]:
-        return tuple(cast("list[InstrumentId]", self.weights.columns.tolist()))
+    def indices(self) -> tuple[str, ...]:
+        return tuple(self.weights.columns.tolist())

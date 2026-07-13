@@ -1,12 +1,24 @@
-"""NMVM multi-pair: joint fitter, 3-asset assembly, related types.
+"""NMVM multi-asset fitters.
 
-Fits per-pair NMVM copulas with the per-symbol skewness `gamma` shared across
-every pair a symbol appears in, then stitches three pairwise fits into a single
-3-asset copula (projecting to nearest-PD if the joint correlation needs it).
+Two routes to a d-asset NMVM copula:
+
+`fit_nmvm_panel` — the direct route, and the one to reach for. Fits one Σ and
+one γ over a common (n, d) PIT panel. Σ is parameterised by hyperspherical
+angles, so it is positive-definite by construction, and any sub-basket is then
+recovered exactly via `NMVMCopula.subset` (Luján 2022 §4.2). Nothing to
+assemble, nothing to repair.
+
+`fit_nmvm_joint` + `assemble_3asset` — the composite-likelihood fallback, for
+when the pairs have ragged histories and no common panel exists. It fits each
+pair's ρ independently and stitches them afterwards, which is why it can land
+on a Σ that is not PD and need a Higham projection to rescue it. That
+projection moves the ρ's off their fitted values. Prefer the panel fit whenever
+the data allow it.
 """
 from __future__ import annotations
 
 import logging
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Literal
 
@@ -15,10 +27,114 @@ from scipy.optimize import minimize
 from scipy.stats import norm
 
 from eos.analytics.copulas._pit import clamp_pit
-from eos.analytics.copulas.nmvm import MVMixingDistribution, NMVMCopula
+from eos.analytics.copulas.nmvm import (
+    MVMixingDistribution,
+    NMVMCopula,
+    fit_nmvm_static,
+)
 from eos.analytics.estimators._nearest_pd import nearest_pd
 
 log = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class NMVMPanelFit:
+    """Result of `fit_nmvm_panel`: one d-asset copula whose Σ is PD by
+    construction, plus the symbol labels needed to project it down."""
+
+    copula: NMVMCopula
+    symbols: tuple[str, ...]
+    log_likelihood: float
+    n_obs: int
+    n_params: int
+    converged: bool
+
+    def __post_init__(self) -> None:
+        if len(self.symbols) != self.copula.d:
+            raise ValueError(
+                f"symbols has length {len(self.symbols)} but copula.d="
+                f"{self.copula.d}"
+            )
+        if len(set(self.symbols)) != len(self.symbols):
+            raise ValueError(f"duplicate symbols in {self.symbols}")
+        if any(not s for s in self.symbols):
+            raise ValueError("empty symbol not allowed")
+
+    def subset(self, symbols: Sequence[str]) -> NMVMCopula:
+        """Project onto a sub-basket by symbol. Exact — see
+        `NMVMCopula.subset`. The returned copula's leg order follows
+        `symbols`, which need not match the panel's order."""
+        index_of = {s: i for i, s in enumerate(self.symbols)}
+        missing = [s for s in symbols if s not in index_of]
+        if missing:
+            raise ValueError(
+                f"symbols not in panel {list(self.symbols)}: {missing}"
+            )
+        return self.copula.subset([index_of[s] for s in symbols])
+
+
+def fit_nmvm_panel(
+    pit: np.ndarray,
+    symbols: Sequence[str],
+    mixing: MVMixingDistribution,
+    *,
+    gamma_mode: Literal["vector", "scalar"] = "vector",
+    correlation_init: np.ndarray | None = None,
+    gamma_init: np.ndarray | None = None,
+    maxiter: int = 300,
+) -> NMVMPanelFit:
+    """Fit one d-asset NMVM copula to a common PIT panel, mixing pinned.
+
+    `pit` is (n_obs, d) with column j the PIT series for `symbols[j]`.
+
+    Σ comes out PD by construction (hyperspherical angle parameterisation),
+    so unlike the pairwise-then-assemble route this cannot produce an
+    invalid correlation matrix, and sub-baskets project out exactly via
+    `NMVMPanelFit.subset`.
+    """
+    pit_arr = np.asarray(pit, dtype=float)
+    if pit_arr.ndim != 2:
+        raise ValueError(
+            f"pit must be 2-D (n_obs, d); got ndim={pit_arr.ndim}"
+        )
+    syms = tuple(str(s) for s in symbols)
+    if len(syms) != pit_arr.shape[1]:
+        raise ValueError(
+            f"len(symbols)={len(syms)} does not match pit columns="
+            f"{pit_arr.shape[1]}"
+        )
+    if len(set(syms)) != len(syms):
+        raise ValueError(f"duplicate symbols in {list(syms)}")
+    if any(not s for s in syms):
+        raise ValueError("empty symbol not allowed")
+
+    log.info(
+        "fit_nmvm_panel.start",
+        extra={
+            "n_symbols": len(syms), "n_obs": int(pit_arr.shape[0]),
+            "gamma_mode": gamma_mode,
+        },
+    )
+    static = fit_nmvm_static(
+        pit_arr, mixing, gamma_mode=gamma_mode,
+        correlation_init=correlation_init, gamma_init=gamma_init,
+        maxiter=maxiter,
+    )
+    log.info(
+        "fit_nmvm_panel.done",
+        extra={
+            "converged": static.converged,
+            "log_likelihood": static.log_likelihood,
+        },
+    )
+    return NMVMPanelFit(
+        copula=static.copula,
+        symbols=syms,
+        log_likelihood=static.log_likelihood,
+        n_obs=static.n_obs,
+        n_params=static.n_params,
+        converged=static.converged,
+    )
 
 
 @dataclass(frozen=True)
@@ -300,10 +416,17 @@ def assemble_3asset(
 ) -> tuple[NMVMCopula, _AssemblyReport]:
     """Stitch three pairwise (γ, ρ) fits into a 3-D NMVMCopula.
 
-    Builds Σ_3x3 from `rho_per_pair`. If the triangle-like determinant
-    condition is violated (D ≤ pd_tol), projects Σ to nearest-PD via
-    Higham's algorithm and records the projection in the report.
-    Either tuple order is accepted in `rho_per_pair` lookups.
+    Fallback for ragged pairwise data. If the three PIT series share a
+    common panel, use `fit_nmvm_panel` instead: it fits Σ directly with
+    positive-definiteness guaranteed by the parameterisation, so the
+    repair path below cannot arise.
+
+    Three ρ's fitted independently need not form a PD matrix. Builds
+    Σ_3x3 from `rho_per_pair`; if the determinant condition is violated
+    (D ≤ pd_tol), projects to nearest-PD via Higham and records it in the
+    report — note this moves the ρ's off their fitted values, so check
+    `report.pd_violation` before trusting the result. Either tuple order
+    is accepted in `rho_per_pair` lookups.
 
     Returns (copula, _AssemblyReport).
     """

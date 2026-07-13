@@ -12,13 +12,14 @@ instead of a covariance matrix — their protocols live here too.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Hashable, Iterator, Sequence
 from typing import Protocol, runtime_checkable
 
 import pandas as pd
 
 from eos.analytics.density.pairwise import BivariateDensityForecast
 from eos.analytics.estimators.base import FittedCovariance
+from eos.domain.matrices import CovarianceMatrix
 
 
 @runtime_checkable
@@ -41,11 +42,25 @@ class PathForecaster(Protocol):
 @runtime_checkable
 class FittedPairwiseDensity(Protocol):
     @property
-    def symbol_a(self) -> str: ...
+    def symbol_a(self) -> Hashable: ...
     @property
-    def symbol_b(self) -> str: ...
+    def symbol_b(self) -> Hashable: ...
     @property
     def n_obs(self) -> int: ...
+
+
+def covariance_forecast_of(
+    forecasts: Sequence[pd.DataFrame], n_obs: int
+) -> list[CovarianceMatrix]:
+    """Promote a covariance forecast — h bare frames — into validated domain matrices.
+
+    The multi-step analogue of `covariance_matrix_of`: this is where the numeric
+    dialect the forecasters speak re-enters the domain. The frames must carry
+    `str` symbol labels — `CovarianceMatrix` rejects positional/anonymous columns,
+    so promotion is where a labelled matrix is reasserted. `n_obs` is the fit's
+    sample size; a forecast inherits the conditioning set it was projected from.
+    """
+    return [CovarianceMatrix(frame=f, n_obs=n_obs) for f in forecasts]
 
 
 @runtime_checkable

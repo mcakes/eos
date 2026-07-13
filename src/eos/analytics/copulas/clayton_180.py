@@ -11,7 +11,9 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from eos.analytics.copulas._h_numeric import check_leg, orient
 from eos.analytics.copulas._theta_recursion import THETA_MIN
+from eos.analytics.copulas.base import Leg
 from eos.analytics.copulas.clayton import (
     ClaytonCopula,
     ClaytonCopulaRecursionFit,
@@ -43,6 +45,31 @@ class Clayton180Copula:
 
     def upper_tail_dependence(self) -> float:
         return float(2.0 ** (-1.0 / self.theta))
+
+    def h_func(
+        self, u: np.ndarray, v: np.ndarray, *, given: Leg,
+    ) -> np.ndarray:
+        """C_180(u,v) = u + v − 1 + C(1−u, 1−v), so differentiating in the
+        conditioning leg gives h_180(t | c) = 1 − h_C(1−t | 1−c).
+
+        The reflection appears three times — once on the target, once on the
+        conditioning value, once on the result — and dropping any one of them
+        still returns something in [0, 1] that looks plausible. That is what
+        `test_rotation_flips_tail_dependence` is there to catch.
+        """
+        target, cond = orient(u, v, given)
+        base = ClaytonCopula(theta=self.theta)
+        # Reflected pair, then reflect the probability back.
+        return 1.0 - base.h_func(1.0 - target, 1.0 - cond, given="b")
+
+    def h_inv(
+        self, p: np.ndarray, conditioning: np.ndarray, *, given: Leg,
+    ) -> np.ndarray:
+        check_leg(given)
+        base = ClaytonCopula(theta=self.theta)
+        p_arr = np.asarray(p, dtype=float)
+        c = np.asarray(conditioning, dtype=float)
+        return 1.0 - base.h_inv(1.0 - p_arr, 1.0 - c, given="b")
 
 
 def fit_clayton_180_copula_recursion(

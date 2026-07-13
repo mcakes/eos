@@ -7,34 +7,41 @@ import numpy as np
 import pytest
 
 from eos.adapters.market_data.cache import CachingMarketData
+from eos.adapters.market_data.reference_data import StaticReferenceData
 from eos.adapters.market_data.routing import RoutingMarketData
 from eos.adapters.market_data.synthetic import SyntheticIntradayMarketData
 from eos.adapters.symbology import YahooSymbology
-from eos.domain.instruments import AssetClass, InstrumentId, equity, index, macro
+from eos.domain.instruments import AssetClass
 from eos.domain.panels import BarField
 from eos.domain.timeframe import DateRange, Frequency
 from eos.ports.market_data import Capabilities, MarketDataPort, UnsupportedRequest
 from tests.conftest import MARKET, TARGET, FakeMarketData
 
 WINDOW = DateRange(date(2022, 1, 3), date(2023, 6, 1))
+REF = StaticReferenceData()
 
 
 def test_adapters_satisfy_the_port() -> None:
     assert isinstance(FakeMarketData(), MarketDataPort)
-    assert isinstance(RoutingMarketData([FakeMarketData()]), MarketDataPort)
+    assert isinstance(RoutingMarketData([FakeMarketData()], REF), MarketDataPort)
 
 
 def test_yahoo_symbology_maps_indices_and_passes_equities_through() -> None:
     sym = YahooSymbology()
-    assert sym.to_vendor(index("SPX")) == "^GSPC"
-    assert sym.to_vendor(equity("AAPL")) == "AAPL"
-    assert sym.from_vendor("^GSPC") == index("SPX")
-    assert sym.from_vendor("AAPL") == equity("AAPL")
+    assert sym.to_vendor("SPX") == "^GSPC"
+    assert sym.to_vendor("AAPL") == "AAPL"
+    assert sym.from_vendor("^GSPC") == "SPX"
+    assert sym.from_vendor("AAPL") == "AAPL"
 
 
-def test_yahoo_symbology_refuses_unmapped_non_equities() -> None:
+def test_yahoo_symbology_passes_unmapped_symbols_through() -> None:
+    # Asset class is no longer on the symbol, so anything without an alias is
+    # assumed an equity ticker and passes through; only vendor-shaped tickers
+    # (^…, …=…) are refused on the way back.
+    sym = YahooSymbology()
+    assert sym.to_vendor("CPIAUCSL") == "CPIAUCSL"
     with pytest.raises(KeyError):
-        YahooSymbology().to_vendor(macro("CPIAUCSL"))
+        sym.from_vendor("^UNKNOWN")
 
 
 class _CountingMarketData(FakeMarketData):
@@ -58,8 +65,9 @@ def test_caching_adapter_serves_the_second_call_from_disk(tmp_path: Path) -> Non
     np.testing.assert_allclose(first.frame.to_numpy(), second.frame.to_numpy())
 
 
-def test_caching_adapter_round_trips_instrument_id_columns(tmp_path: Path) -> None:
-    """Parquet cannot store InstrumentId columns; they must survive the encode/decode."""
+def test_caching_adapter_round_trips_symbol_columns(tmp_path: Path) -> None:
+    """Parquet stores string column names; the (symbol, field) columns must
+    survive the encode/decode round-trip."""
     cached = CachingMarketData(FakeMarketData(), tmp_path)
     cached.bars([MARKET], WINDOW, Frequency.DAILY, [BarField.CLOSE])
     reloaded = cached.bars([MARKET], WINDOW, Frequency.DAILY, [BarField.CLOSE])
@@ -88,23 +96,25 @@ class _MacroOnly:
 
 
 def test_routing_sends_each_instrument_to_the_first_capable_backend() -> None:
-    router = RoutingMarketData([_MacroOnly(), FakeMarketData()])
+    router = RoutingMarketData([_MacroOnly(), FakeMarketData()], REF)
     panel = router.bars([MARKET, TARGET], WINDOW, Frequency.DAILY)
     assert set(panel.instruments) == {MARKET, TARGET}
 
 
 def test_routing_capabilities_are_the_union_of_its_backends() -> None:
-    router = RoutingMarketData([_MacroOnly(), FakeMarketData()])
+    router = RoutingMarketData([_MacroOnly(), FakeMarketData()], REF)
     assert AssetClass.MACRO in router.capabilities.asset_classes
     assert AssetClass.EQUITY in router.capabilities.asset_classes
 
 
 def test_routing_is_not_point_in_time_unless_every_backend_is() -> None:
-    assert not RoutingMarketData([_MacroOnly(), FakeMarketData()]).capabilities.point_in_time
+    assert not RoutingMarketData(
+        [_MacroOnly(), FakeMarketData()], REF
+    ).capabilities.point_in_time
 
 
 def test_routing_raises_when_nothing_serves_the_instrument() -> None:
-    router = RoutingMarketData([_MacroOnly()])
+    router = RoutingMarketData([_MacroOnly()], REF)
     with pytest.raises(UnsupportedRequest, match="no backend serves"):
         router.bars([MARKET], WINDOW, Frequency.DAILY)
 
@@ -188,14 +198,16 @@ def test_unsupported_frequency_is_rejected_at_the_boundary() -> None:
         FakeMarketData().bars([MARKET], WINDOW, Frequency.MINUTE_1)
 
 
-def test_unsupported_asset_class_is_rejected_at_the_boundary() -> None:
+def test_capabilities_report_which_asset_classes_they_serve() -> None:
+    # Asset-class admission is the router's decision, made via `serves` — the
+    # capability no longer reads a class off the instrument.
     caps = Capabilities(
         frequencies=frozenset({Frequency.DAILY}),
         asset_classes=frozenset({AssetClass.EQUITY}),
         fields=frozenset({BarField.CLOSE}),
     )
-    with pytest.raises(UnsupportedRequest, match="asset classes"):
-        caps.check([InstrumentId(AssetClass.FX, "DXY")], Frequency.DAILY, WINDOW)
+    assert caps.serves(AssetClass.EQUITY)
+    assert not caps.serves(AssetClass.FX)
 
 
 def test_capped_intraday_lookback_is_rejected() -> None:
@@ -206,4 +218,4 @@ def test_capped_intraday_lookback_is_rejected() -> None:
         max_lookback_days={Frequency.MINUTE_1: 30},
     )
     with pytest.raises(UnsupportedRequest, match="capped at 30d"):
-        caps.check([equity("AAPL")], Frequency.MINUTE_1, WINDOW)
+        caps.check(Frequency.MINUTE_1, WINDOW)

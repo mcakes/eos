@@ -12,12 +12,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import StrEnum
 from functools import cached_property
-from typing import cast
 
 import numpy as np
 import pandas as pd
-
-from eos.domain.instruments import InstrumentId
 
 
 class CorrelationMethod(StrEnum):
@@ -38,9 +35,9 @@ class CorrelationMatrix:
             raise ValueError(f"correlation matrix must be square, got {frame.shape}")
         if not frame.index.equals(frame.columns):
             raise ValueError("correlation matrix index and columns must match")
-        bad = [c for c in frame.columns if not isinstance(c, InstrumentId)]
+        bad = [c for c in frame.columns if not isinstance(c, str)]
         if bad:
-            raise TypeError(f"correlation labels must be InstrumentId, got {bad[:3]}")
+            raise TypeError(f"correlation labels must be str symbols, got {bad[:3]}")
 
         values = frame.to_numpy()
         if not np.allclose(values, values.T, atol=1e-10):
@@ -60,8 +57,8 @@ class CorrelationMatrix:
         return self.n_assets / self.n_obs
 
     @property
-    def instruments(self) -> tuple[InstrumentId, ...]:
-        return tuple(cast("list[InstrumentId]", self.frame.columns.tolist()))
+    def instruments(self) -> tuple[str, ...]:
+        return tuple(self.frame.columns.tolist())
 
     @cached_property
     def eigenvalues(self) -> np.ndarray:
@@ -116,9 +113,9 @@ class CovarianceMatrix:
             raise ValueError(f"covariance matrix must be square, got {frame.shape}")
         if not frame.index.equals(frame.columns):
             raise ValueError("covariance matrix index and columns must match")
-        bad = [c for c in frame.columns if not isinstance(c, InstrumentId)]
+        bad = [c for c in frame.columns if not isinstance(c, str)]
         if bad:
-            raise TypeError(f"covariance labels must be InstrumentId, got {bad[:3]}")
+            raise TypeError(f"covariance labels must be str symbols, got {bad[:3]}")
 
         values = frame.to_numpy()
         if not np.allclose(values, values.T, atol=1e-10):
@@ -138,8 +135,8 @@ class CovarianceMatrix:
         return self.n_assets / self.n_obs
 
     @property
-    def instruments(self) -> tuple[InstrumentId, ...]:
-        return tuple(cast("list[InstrumentId]", self.frame.columns.tolist()))
+    def instruments(self) -> tuple[str, ...]:
+        return tuple(self.frame.columns.tolist())
 
     @property
     def variances(self) -> pd.Series:

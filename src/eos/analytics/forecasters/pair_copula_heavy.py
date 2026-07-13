@@ -7,7 +7,7 @@ as the existing multivariate `HEAVYPathForecaster`.
 """
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Hashable, Iterator
 from dataclasses import dataclass
 from typing import Literal
 
@@ -38,8 +38,8 @@ from eos.analytics.forecasters._heavy_univariate import (
 
 @dataclass(frozen=True)
 class _FittedPairCopulaHEAVY:
-    symbol_a: str
-    symbol_b: str
+    symbol_a: Hashable
+    symbol_b: Hashable
     n_obs: int
     copula_kind: CopulaKind
 
@@ -190,7 +190,9 @@ class PairCopulaHEAVYForecaster:
         arr_rc = realized_variance.to_numpy(dtype=float)
         if not (np.isfinite(arr_r).all() and np.isfinite(arr_rc).all()):
             raise ValueError("returns and realized_variance must be finite")
-        sym_a, sym_b = (str(c) for c in returns.columns)
+        # Preserve the original column labels so the filter-time guard can match
+        # observations by identity, not a stringified name.
+        sym_a, sym_b = returns.columns[0], returns.columns[1]
         fit_a = fit_heavy_univariate(
             returns=arr_r[:, 0], rc_series=arr_rc[:, 0],
         )

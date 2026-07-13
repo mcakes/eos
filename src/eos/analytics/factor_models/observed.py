@@ -34,11 +34,10 @@ import pandas as pd
 from eos.analytics.regression import weighted_ols
 from eos.analytics.returns import exponential_weights
 from eos.domain.factors import FactorReturns
-from eos.domain.instruments import InstrumentId
 from eos.domain.panels import ReturnPanel
 
 
-def observed_factors(returns: ReturnPanel, factor_map: Mapping[str, InstrumentId]) -> FactorReturns:
+def observed_factors(returns: ReturnPanel, factor_map: Mapping[str, str]) -> FactorReturns:
     """Lift named columns out of a return panel into a factor set."""
     missing = {name: iid for name, iid in factor_map.items() if iid not in returns.frame.columns}
     if missing:

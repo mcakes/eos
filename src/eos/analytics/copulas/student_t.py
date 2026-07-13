@@ -7,6 +7,9 @@ import numpy as np
 from scipy.special import gammaln
 from scipy.stats import t as student_t
 
+from eos.analytics.copulas._h_numeric import H_EPS, check_leg, orient
+from eos.analytics.copulas.base import Leg
+
 RHO_EPS = 1e-8
 DF_MIN = 2.1
 
@@ -58,6 +61,39 @@ class StudentTCopula:
     def upper_tail_dependence(self) -> float:
         arg = np.sqrt((self.df + 1.0) * (1.0 - self.rho) / (1.0 + self.rho))
         return 2.0 * float(student_t.sf(arg, self.df + 1.0))
+
+    def _conditional_scale(self, z_cond: np.ndarray) -> np.ndarray:
+        """SD of the t-conditional. Unlike the Gaussian case this depends on
+        the conditioning value: an extreme z_c inflates the scale, which is
+        exactly the mechanism behind the t-copula's tail dependence."""
+        nu = self.df
+        return np.sqrt(
+            (nu + z_cond ** 2) * (1.0 - self.rho ** 2) / (nu + 1.0)
+        )
+
+    def h_func(
+        self, u: np.ndarray, v: np.ndarray, *, given: Leg,
+    ) -> np.ndarray:
+        """Closed form. Exchangeable, so the direction only swaps arguments.
+        Note the conditional is t with ν+1 d.o.f., not ν."""
+        target, cond = orient(u, v, given)
+        nu = self.df
+        z_t = student_t.ppf(np.clip(target, H_EPS, 1.0 - H_EPS), nu)
+        z_c = student_t.ppf(np.clip(cond, H_EPS, 1.0 - H_EPS), nu)
+        arg = (z_t - self.rho * z_c) / self._conditional_scale(z_c)
+        return np.asarray(student_t.cdf(arg, nu + 1.0), dtype=float)
+
+    def h_inv(
+        self, p: np.ndarray, conditioning: np.ndarray, *, given: Leg,
+    ) -> np.ndarray:
+        check_leg(given)
+        nu = self.df
+        z_c = student_t.ppf(
+            np.clip(conditioning, H_EPS, 1.0 - H_EPS), nu,
+        )
+        z_p = student_t.ppf(np.clip(p, H_EPS, 1.0 - H_EPS), nu + 1.0)
+        z_t = z_p * self._conditional_scale(z_c) + self.rho * z_c
+        return np.asarray(student_t.cdf(z_t, nu), dtype=float)
 
 
 # ---- Time-varying recursion fit -------------------------------------------

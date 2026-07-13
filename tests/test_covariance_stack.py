@@ -2,7 +2,7 @@
 
 The ported unit tests exercise the numerics on raw DataFrames with string
 columns. This test drives the same code through eos's own types end to end —
-`ReturnPanel` in, `CovarianceMatrix` out, `InstrumentId` identity preserved —
+`ReturnPanel` in, `CovarianceMatrix` out, symbol identity preserved —
 so the boundary glue (`as_frame`, `covariance_matrix_of`, `to_correlation`) and
 the estimator -> forecaster -> evaluation pipeline are covered together.
 """

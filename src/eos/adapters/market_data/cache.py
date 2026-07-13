@@ -19,7 +19,6 @@ from typing import cast
 
 import pandas as pd
 
-from eos.domain.instruments import InstrumentId
 from eos.domain.panels import BarField, BarPanel
 from eos.domain.timeframe import DateRange, Frequency
 from eos.ports.market_data import Capabilities, MarketDataPort
@@ -40,7 +39,7 @@ class CachingMarketData:
 
     def bars(
         self,
-        instruments: Sequence[InstrumentId],
+        instruments: Sequence[str],
         window: DateRange,
         frequency: Frequency,
         fields: Sequence[BarField] = (BarField.CLOSE,),
@@ -52,12 +51,12 @@ class CachingMarketData:
             return BarPanel(frame=self._decode_columns(frame), frequency=frequency)
 
         panel = self._inner.bars(instruments, window, frequency, fields)
-        # Parquet needs string column names; the InstrumentId round-trips via `str`/`parse`.
         # `str(field)` rather than `field.value`: pandas demotes the StrEnum to a bare
         # str when it stores the MultiIndex level, so the enum member is already gone.
-        pairs = cast("list[tuple[InstrumentId, BarField]]", panel.frame.columns.tolist())
+        # Symbols are already `str`, so the columns round-trip as-is.
+        pairs = cast("list[tuple[str, BarField]]", panel.frame.columns.tolist())
         encoded = panel.frame.copy()
-        encoded.columns = pd.MultiIndex.from_tuples([(str(i), str(f)) for i, f in pairs])
+        encoded.columns = pd.MultiIndex.from_tuples([(i, str(f)) for i, f in pairs])
         encoded.to_parquet(path)
         return panel
 
@@ -65,14 +64,12 @@ class CachingMarketData:
     def _decode_columns(frame: pd.DataFrame) -> pd.DataFrame:
         pairs = cast("list[tuple[str, str]]", frame.columns.tolist())
         frame = frame.copy()
-        frame.columns = pd.MultiIndex.from_tuples(
-            [(InstrumentId.parse(i), BarField(f)) for i, f in pairs]
-        )
+        frame.columns = pd.MultiIndex.from_tuples([(i, BarField(f)) for i, f in pairs])
         return frame
 
     def _key(
         self,
-        instruments: Sequence[InstrumentId],
+        instruments: Sequence[str],
         window: DateRange,
         frequency: Frequency,
         fields: Sequence[BarField],

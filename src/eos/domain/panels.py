@@ -3,7 +3,7 @@
 These wrap `pandas.DataFrame` rather than replace it. Pandas is treated as a
 language-level data structure (like `list`), not as an I/O dependency — the core
 may use it, but the invariants live here so that no analytic has to re-check
-them: sorted unique index, `InstrumentId` columns, float dtype, known frequency.
+them: sorted unique index, `str` symbol columns, float dtype, known frequency.
 """
 
 from __future__ import annotations
@@ -15,7 +15,6 @@ from typing import Self, cast
 
 import pandas as pd
 
-from eos.domain.instruments import InstrumentId
 from eos.domain.timeframe import DateRange, Frequency
 
 
@@ -54,9 +53,9 @@ class Panel:
         if frame.index.has_duplicates:
             dupes = frame.index[frame.index.duplicated()].unique()[:3].tolist()
             raise ValueError(f"panel index has duplicate timestamps, e.g. {dupes}")
-        bad = [c for c in frame.columns if not isinstance(c, InstrumentId)]
+        bad = [c for c in frame.columns if not isinstance(c, str)]
         if bad:
-            raise TypeError(f"panel columns must be InstrumentId, got {bad[:3]}")
+            raise TypeError(f"panel columns must be str symbols, got {bad[:3]}")
 
         # Normalise rather than reject: sorting and float coercion are never
         # semantically surprising, and every caller downstream assumes both.
@@ -66,13 +65,13 @@ class Panel:
         object.__setattr__(self, "frame", frame)
 
     @property
-    def instruments(self) -> tuple[InstrumentId, ...]:
-        return tuple(cast("list[InstrumentId]", self.frame.columns.tolist()))
+    def instruments(self) -> tuple[str, ...]:
+        return tuple(self.frame.columns.tolist())
 
     def __len__(self) -> int:
         return len(self.frame)
 
-    def select(self, instruments: Sequence[InstrumentId]) -> Self:
+    def select(self, instruments: Sequence[str]) -> Self:
         missing = set(instruments) - set(self.frame.columns)
         if missing:
             raise KeyError(f"not in panel: {sorted(map(str, missing))}")
@@ -103,7 +102,7 @@ class PricePanel(Panel):
 class ReturnPanel(Panel):
     kind: ReturnKind = ReturnKind.LOG
 
-    def series(self, instrument: InstrumentId) -> pd.Series:
+    def series(self, instrument: str) -> pd.Series:
         return self.frame[instrument]
 
 
@@ -123,6 +122,6 @@ class BarPanel:
         return PricePanel(frame=sub, frequency=self.frequency)
 
     @property
-    def instruments(self) -> tuple[InstrumentId, ...]:
-        level = cast("list[InstrumentId]", self.frame.columns.get_level_values(0).tolist())
+    def instruments(self) -> tuple[str, ...]:
+        level = cast("list[str]", self.frame.columns.get_level_values(0).tolist())
         return tuple(dict.fromkeys(level))

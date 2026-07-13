@@ -15,7 +15,7 @@ import pytest
 from eos.adapters.market_data.duckdb_query import DuckDBQuery
 from eos.adapters.market_data.firstrate.ingest import ingest_directory
 from eos.adapters.market_data.parquet import ParquetMarketData
-from eos.domain.instruments import equity, macro
+from eos.domain.instruments import AssetClass
 from eos.domain.panels import BarField, BarPanel
 from eos.domain.timeframe import DateRange, Frequency
 from eos.ports.market_data import MarketDataError, UnsupportedRequest
@@ -54,18 +54,18 @@ def test_bars_round_trip(store: Path) -> None:
     port = ParquetMarketData(store)
     window = DateRange(date(2024, 1, 1), date(2024, 1, 3))
     panel = port.bars(
-        [equity("AAPL"), equity("MSFT")],
+        ["AAPL", "MSFT"],
         window,
         Frequency.MINUTE_1,
         fields=[BarField.CLOSE, BarField.VOLUME],
     )
     assert isinstance(panel, BarPanel)
-    assert panel.instruments == (equity("AAPL"), equity("MSFT"))
+    assert panel.instruments == ("AAPL", "MSFT")
     assert isinstance(panel.frame.index, pd.DatetimeIndex)
     assert panel.frame.index.tz is not None  # tz-aware UTC
     assert len(panel.frame) == 3
     close = panel.field(BarField.CLOSE)
-    assert close.frame[equity("AAPL")].tolist() == [100.5, 101.5, 102.5]
+    assert close.frame["AAPL"].tolist() == [100.5, 101.5, 102.5]
     # 09:30 US/Eastern -> 14:30 UTC
     assert panel.frame.index[0] == pd.Timestamp("2024-01-02 14:30", tz="UTC")
 
@@ -74,21 +74,22 @@ def test_capabilities_reject_coarser_frequency(store: Path) -> None:
     port = ParquetMarketData(store)
     window = DateRange(date(2024, 1, 1), date(2024, 1, 3))
     with pytest.raises(UnsupportedRequest):
-        port.bars([equity("AAPL")], window, Frequency.MINUTE_5)
+        port.bars(["AAPL"], window, Frequency.MINUTE_5)
 
 
-def test_capabilities_reject_non_equity(store: Path) -> None:
+def test_capabilities_report_equity_only(store: Path) -> None:
+    # Asset-class admission moved to the router (via `serves`); the store just
+    # declares what it carries.
     port = ParquetMarketData(store)
-    window = DateRange(date(2024, 1, 1), date(2024, 1, 3))
-    with pytest.raises(UnsupportedRequest):
-        port.bars([macro("CPI")], window, Frequency.MINUTE_1)
+    assert port.capabilities.serves(AssetClass.EQUITY)
+    assert not port.capabilities.serves(AssetClass.MACRO)
 
 
 def test_missing_instrument_fails_loud(store: Path) -> None:
     port = ParquetMarketData(store)
     window = DateRange(date(2024, 1, 1), date(2024, 1, 3))
     with pytest.raises(MarketDataError, match="missing"):
-        port.bars([equity("AAPL"), equity("NVDA")], window, Frequency.MINUTE_1)
+        port.bars(["AAPL", "NVDA"], window, Frequency.MINUTE_1)
 
 
 def test_duckdb_query_over_store(store: Path) -> None:

@@ -7,11 +7,14 @@ variable — heavier joint tails than Gaussian, asymmetric via the skewness vect
 from __future__ import annotations
 
 import warnings
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Literal
 
 import numpy as np
 from scipy.optimize import minimize
+
+from eos.analytics.copulas.base import Leg
 
 _PI_SUM_TOL = 1e-10
 
@@ -245,32 +248,173 @@ class NMVMCopula:
         return float(self.logpdf(np.array([float(u), float(v)])))
 
     def lower_tail_dependence(self) -> float:
+        """Zero, always. See `upper_tail_dependence` for why.
+
+        This is derivable, not estimable — do not try to measure it.
+        """
         if self.d != 2:
             raise ValueError(
                 f"lower_tail_dependence requires d=2, got d={self.d}"
             )
-        return self._mc_tail_dependence(lower=True)
+        return 0.0
 
     def upper_tail_dependence(self) -> float:
+        """Zero, always — a discrete-mixing NMVM has no tail dependence.
+
+        Conditional on W = w the vector is Gaussian, so X is a *finite* mixture
+        of Gaussians. Its tail is dominated by the largest-w component, which is
+        Gaussian, and the Gaussian copula has λ = 0. Wringing λ > 0 out of a
+        mean-variance mixture needs a mixing variable with a regularly-varying
+        tail — inverse-gamma, which is exactly what yields the Student-t. A
+        2-4 point W cannot supply one.
+
+        What this model *does* give you is a fat joint corner at the finite
+        thresholds anyone actually trades: the high-w regime roughly doubles the
+        Gaussian's joint-crash probability at q=1%. That is the correlation skew,
+        and it is real — but it is a statement about `joint_exceedance(q)`, not
+        about λ. Use `eos.analytics.evaluation.diagnostics_density.
+        model_joint_exceedance` for it.
+
+        (Before 2026-07, these methods ran Monte Carlo at a hardcoded q=0.01 and
+        returned the result as if it were the limit — reporting λ_L ≈ 0.33 and
+        ranking NMVM as the second most tail-dependent family in eos. It is the
+        least. `tests/test_copulas_tail_dependence.py` now pins this.)
+        """
         if self.d != 2:
             raise ValueError(
                 f"upper_tail_dependence requires d=2, got d={self.d}"
             )
-        return self._mc_tail_dependence(lower=False)
+        return 0.0
 
-    def _mc_tail_dependence(self, *, lower: bool, q: float = 0.01) -> float:
-        rng = np.random.default_rng(0)
-        u = self.sample(500_000, rng)
-        if lower:
-            cond = u[:, 0] < q
-            both = cond & (u[:, 1] < q)
-        else:
-            cond = u[:, 0] > 1.0 - q
-            both = cond & (u[:, 1] > 1.0 - q)
-        denom = int(cond.sum())
-        if denom == 0:
-            return 0.0
-        return float(both.sum()) / float(denom)
+    def _h_func_arrays(
+        self, target: np.ndarray, cond: np.ndarray, *,
+        target_idx: int, cond_idx: int,
+    ) -> np.ndarray:
+        """Conditional CDF of leg `target_idx` given leg `cond_idx`.
+
+        Luján (2022) Prop 3.9 at k=2. With W discrete the paper's integrals
+        over dF(w) collapse to m-term sums, and the result reads as exactly
+        what it is — a posterior-weighted mixture of Gaussian conditionals:
+
+            h = Σ_k P(W=w_k | X_c=ξ_c) · Φ( (x_t(k) − ρ·x_c(k)) / √(1−ρ²) )
+
+        where the posterior weight π_k·φ(x_c(k))/√w_k is the paper's
+        φ_{1:k−1}·dF(w)/√w factor. Conditioning on the observed leg re-weights
+        the mixing states — a low-w (calm) state becomes unlikely once the
+        conditioning leg prints a large move — and that re-weighting is what
+        produces the correlation skew.
+
+        Note we divide by √(1−ρ²), the conditional *standard deviation*. The
+        paper's σ̄ is defined as the Schur complement Σ_kk − Σ_k,1:k−1 Σ⁻¹
+        Σ_1:k−1,k, which is a variance; taking it literally into Φ(·/σ̄) is a
+        notational slip. The Gaussian-collapse test pins the correct one.
+        """
+        from scipy.stats import norm
+
+        from eos.analytics.copulas._pit import clamp_pit, nmvm_ppf
+
+        t_arr = clamp_pit(np.asarray(target, dtype=float))
+        c_arr = clamp_pit(np.asarray(cond, dtype=float))
+        t_arr, c_arr = np.broadcast_arrays(t_arr, c_arr)
+
+        # Marginal quantiles ξ — these do not depend on w.
+        xi_t = nmvm_ppf(
+            t_arr.ravel(), gamma_j=float(self.gamma[target_idx]),
+            mixing=self.mixing,
+        ).reshape(t_arr.shape)
+        xi_c = nmvm_ppf(
+            c_arr.ravel(), gamma_j=float(self.gamma[cond_idx]),
+            mixing=self.mixing,
+        ).reshape(c_arr.shape)
+
+        w = self.mixing.w_values                    # (m,)
+        pi = self.mixing.pi_values
+        sqrt_w = np.sqrt(w)
+        rho = float(self.correlation[target_idx, cond_idx])
+        sd = np.sqrt(1.0 - rho ** 2)
+
+        # Broadcast to (..., m): one column per mixing state.
+        x_t = (xi_t[..., None] - self.gamma[target_idx] * w) / sqrt_w
+        x_c = (xi_c[..., None] - self.gamma[cond_idx] * w) / sqrt_w
+
+        # P(W = w_k | X_c = ξ_c) ∝ π_k · N(ξ_c; γ_c w_k, w_k).
+        weights = pi * norm.pdf(x_c) / sqrt_w
+        denom = weights.sum(axis=-1)
+
+        conditional = norm.cdf((x_t - rho * x_c) / sd)
+        numer = (weights * conditional).sum(axis=-1)
+        return np.clip(numer / denom, 0.0, 1.0)
+
+    def h_func(
+        self, u: np.ndarray, v: np.ndarray, *, given: Leg,
+    ) -> np.ndarray:
+        """Conditional CDF of the leg not named by `given`.
+
+        Not exchangeable when γ_a ≠ γ_b — the skewness vector breaks the
+        symmetry, which is the whole point of the γ parameter — so the two
+        directions are genuinely different functions.
+        """
+        from eos.analytics.copulas._h_numeric import orient
+
+        if self.d != 2:
+            raise ValueError(f"h_func requires d=2, got d={self.d}")
+        target, cond = orient(u, v, given)
+        target_idx, cond_idx = (1, 0) if given == "a" else (0, 1)
+        return self._h_func_arrays(
+            target, cond, target_idx=target_idx, cond_idx=cond_idx,
+        )
+
+    def h_inv(
+        self, p: np.ndarray, conditioning: np.ndarray, *, given: Leg,
+    ) -> np.ndarray:
+        """Inverted by bisection: Prop 3.9 gives h in closed form but not its
+        inverse, and h is a CDF in its target argument, so it is monotone."""
+        from eos.analytics.copulas._h_numeric import check_leg, h_inv_bisect
+
+        if self.d != 2:
+            raise ValueError(f"h_inv requires d=2, got d={self.d}")
+        check_leg(given)
+        target_idx, cond_idx = (1, 0) if given == "a" else (0, 1)
+
+        def _h(
+            target: np.ndarray, cond: np.ndarray,
+        ) -> np.ndarray:
+            return self._h_func_arrays(
+                target, cond, target_idx=target_idx, cond_idx=cond_idx,
+            )
+
+        return h_inv_bisect(_h, p, conditioning)
+
+    def subset(self, indices: Sequence[int]) -> NMVMCopula:
+        """Project onto a sub-basket. The copula of a subvector of
+        X = γW + √W·LZ is again NMVM with the *same* mixing W, the
+        subvector of γ, and the principal submatrix of Σ.
+
+        Exact, not an approximation: conditioning on W = w leaves each
+        margin Gaussian with mean γ_j·w and covariance w·Σ, and dropping
+        coordinates from a Gaussian just drops the matching rows/columns.
+        A principal submatrix of a PD matrix is PD, so the result is
+        always a valid copula — there is no repair step to apply.
+
+        `indices` may reorder as well as drop; the returned copula's leg
+        order follows `indices`. The mixing object is shared, not copied.
+        """
+        idx = [int(i) for i in indices]
+        if not idx:
+            raise ValueError("indices must select at least 1 leg")
+        if len(set(idx)) != len(idx):
+            raise ValueError(f"indices contain duplicates; got {idx}")
+        out_of_range = [i for i in idx if not (0 <= i < self.d)]
+        if out_of_range:
+            raise ValueError(
+                f"indices out of range for d={self.d}; got {out_of_range}"
+            )
+        return NMVMCopula(
+            correlation=self.correlation[np.ix_(idx, idx)],
+            gamma=self.gamma[idx],
+            mixing=self.mixing,
+            gamma_mode=self.gamma_mode,
+        )
 
     @classmethod
     def from_bivariate(

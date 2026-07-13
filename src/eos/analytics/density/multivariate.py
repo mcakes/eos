@@ -4,6 +4,7 @@ BivariateDensityForecast; see Spec C §5.2.
 """
 from __future__ import annotations
 
+from collections.abc import Hashable
 from dataclasses import dataclass
 
 import numpy as np
@@ -16,7 +17,7 @@ _PIT_CLAMP_EPS = 1e-10
 
 @dataclass(frozen=True)
 class MultivariateDensityForecast:
-    symbols: tuple[str, ...]
+    symbols: tuple[Hashable, ...]
     mu: np.ndarray
     sigma: np.ndarray
     copula: MultivariateCopula
@@ -49,11 +50,10 @@ class MultivariateDensityForecast:
             if not s:
                 raise ValueError(f"symbol at index {i} is empty")
         if len(set(self.symbols)) != len(self.symbols):
-            seen: dict[str, int] = {}
-            dups = []
+            seen: dict[Hashable, int] = {}
             for s in self.symbols:
                 seen[s] = seen.get(s, 0) + 1
-            dups = sorted(s for s, n in seen.items() if n > 1)
+            dups = sorted((s for s, n in seen.items() if n > 1), key=str)
             raise ValueError(
                 f"duplicate symbols not allowed; got: {dups}"
             )
@@ -105,7 +105,7 @@ class MultivariateDensityForecast:
         z = norm.ppf(np.clip(u, _PIT_CLAMP_EPS, 1.0 - _PIT_CLAMP_EPS))
         return self.mu + self.sigma * z
 
-    def marginal_quantile(self, symbol: str, q: float) -> float:
+    def marginal_quantile(self, symbol: Hashable, q: float) -> float:
         if not (0.0 < q < 1.0):
             raise ValueError(f"q must be in (0, 1); got {q}")
         try:

@@ -14,3 +14,6 @@ build/
 data/
 .env
 .import_linter_cache/
+
+# Reference papers. Read locally; a git history is not a document store.
+*.pdf

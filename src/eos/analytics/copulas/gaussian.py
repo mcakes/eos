@@ -6,6 +6,9 @@ from dataclasses import dataclass
 import numpy as np
 from scipy.stats import norm
 
+from eos.analytics.copulas._h_numeric import H_EPS, check_leg, orient
+from eos.analytics.copulas.base import Leg
+
 RHO_EPS = 1e-8
 
 
@@ -41,6 +44,26 @@ class GaussianCopula:
 
     def upper_tail_dependence(self) -> float:
         return 0.0
+
+    def h_func(
+        self, u: np.ndarray, v: np.ndarray, *, given: Leg,
+    ) -> np.ndarray:
+        """Closed form. Gaussian is exchangeable, so both directions share
+        one formula and only the roles of the arguments swap."""
+        target, cond = orient(u, v, given)
+        z_t = norm.ppf(np.clip(target, H_EPS, 1.0 - H_EPS))
+        z_c = norm.ppf(np.clip(cond, H_EPS, 1.0 - H_EPS))
+        sd = np.sqrt(1.0 - self.rho ** 2)
+        return np.asarray(norm.cdf((z_t - self.rho * z_c) / sd), dtype=float)
+
+    def h_inv(
+        self, p: np.ndarray, conditioning: np.ndarray, *, given: Leg,
+    ) -> np.ndarray:
+        check_leg(given)
+        z_p = norm.ppf(np.clip(p, H_EPS, 1.0 - H_EPS))
+        z_c = norm.ppf(np.clip(conditioning, H_EPS, 1.0 - H_EPS))
+        sd = np.sqrt(1.0 - self.rho ** 2)
+        return np.asarray(norm.cdf(z_p * sd + self.rho * z_c), dtype=float)
 
 
 # ---- Time-varying recursion fit -------------------------------------------

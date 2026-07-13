@@ -14,22 +14,21 @@ from eos.analytics.forecasters.bottom_up_rc import (
     BottomUpRCForecaster,
     _FittedBottomUpRC,
 )
-from eos.domain.instruments import InstrumentId, equity, index
 from eos.domain.reference import IndexComposition
 
-_IDX_A = index("IDX_A")
-_IDX_B = index("IDX_B")
+_IDX_A = "IDX_A"
+_IDX_B = "IDX_B"
 
 
 def _make_returns(rng: np.random.Generator, t: int, n: int) -> pd.DataFrame:
     return pd.DataFrame(
         rng.standard_normal((t, n)),
-        columns=[equity(f"C{i}") for i in range(n)],
+        columns=[f"C{i}" for i in range(n)],
         index=pd.date_range("2024-01-02", periods=t, freq="min", tz="UTC"),
     )
 
 
-def _make_composition(constituents: list[InstrumentId]) -> IndexComposition:
+def _make_composition(constituents: list[str]) -> IndexComposition:
     n = len(constituents)
     half = n // 2
     weights = pd.DataFrame(
@@ -84,7 +83,7 @@ def test_constituent_cov_shape_is_n_by_n() -> None:
     )
     fit = forecaster.fit(returns, composition)
     assert fit.constituent_cov.shape == (6, 6)
-    assert list(fit.constituent_cov.columns) == [equity(f"C{i}") for i in range(6)]
+    assert list(fit.constituent_cov.columns) == [f"C{i}" for i in range(6)]
 
 
 def test_correlation_is_unit_diagonal() -> None:
@@ -137,7 +136,7 @@ def test_forecast_returns_h_copies_of_fit_covariance() -> None:
 def test_rejects_mismatched_composition_index() -> None:
     rng = np.random.default_rng(8)
     returns = _make_returns(rng, t=300, n=6)
-    bad_composition = _make_composition([equity(f"X{i}") for i in range(1, 7)])
+    bad_composition = _make_composition([f"X{i}" for i in range(1, 7)])
     forecaster = BottomUpRCForecaster(
         cov_estimator=EigenvalueClippedCovariance(),
     )

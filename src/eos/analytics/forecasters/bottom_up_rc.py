@@ -2,6 +2,7 @@
 index covariance via known weights."""
 from __future__ import annotations
 
+from collections.abc import Hashable
 from dataclasses import dataclass
 
 import numpy as np
@@ -22,8 +23,8 @@ class _FittedBottomUpRC:
     n_obs: int                                        # constituent rows used
     constituent_cov: pd.DataFrame                     # (N, N) post-clipping
     composition: IndexComposition                     # weights snapshot used
-    constituent_symbols: tuple[str, ...]
-    index_symbols: tuple[str, ...]
+    constituent_symbols: tuple[Hashable, ...]
+    index_symbols: tuple[Hashable, ...]
     training_constituent_returns: pd.DataFrame        # (T, N)
 
 

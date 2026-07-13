@@ -11,7 +11,6 @@ from collections.abc import Sequence
 
 import pandas as pd
 
-from eos.domain.instruments import InstrumentId
 from eos.domain.panels import BarField, BarPanel
 from eos.domain.timeframe import DateRange, Frequency
 from eos.ports.market_data import (
@@ -19,19 +18,25 @@ from eos.ports.market_data import (
     MarketDataPort,
     UnsupportedRequest,
 )
+from eos.ports.reference_data import ReferenceDataPort
 
 
 class RoutingMarketData:
     """Implements `MarketDataPort` over an ordered list of backends.
 
     First adapter whose capabilities admit the instrument wins, so order encodes
-    preference: put the specialist (FRED for macro) before the generalist.
+    preference: put the specialist (FRED for macro) before the generalist. Asset
+    class is no longer carried on the symbol, so routing resolves it through a
+    `ReferenceDataPort` — the same lookup the work security master provides.
     """
 
-    def __init__(self, backends: Sequence[MarketDataPort]) -> None:
+    def __init__(
+        self, backends: Sequence[MarketDataPort], reference_data: ReferenceDataPort
+    ) -> None:
         if not backends:
             raise ValueError("RoutingMarketData needs at least one backend")
         self._backends = tuple(backends)
+        self._reference_data = reference_data
 
     @property
     def capabilities(self) -> Capabilities:
@@ -48,12 +53,12 @@ class RoutingMarketData:
 
     def bars(
         self,
-        instruments: Sequence[InstrumentId],
+        instruments: Sequence[str],
         window: DateRange,
         frequency: Frequency,
         fields: Sequence[BarField] = (BarField.CLOSE,),
     ) -> BarPanel:
-        groups: dict[int, list[InstrumentId]] = {}
+        groups: dict[int, list[str]] = {}
         for instrument in instruments:
             groups.setdefault(self._route(instrument, frequency, window), []).append(instrument)
 
@@ -69,11 +74,17 @@ class RoutingMarketData:
         frame = pd.concat([p.frame for p in panels], axis=1).sort_index()
         return BarPanel(frame=frame, frequency=frequency)
 
-    def _route(self, instrument: InstrumentId, frequency: Frequency, window: DateRange) -> int:
+    def _route(self, instrument: str, frequency: Frequency, window: DateRange) -> int:
+        asset_class = self._reference_data.asset_class(instrument)
         for idx, backend in enumerate(self._backends):
+            caps = backend.capabilities
+            if not caps.serves(asset_class):
+                continue
             try:
-                backend.capabilities.check([instrument], frequency, window)
+                caps.check(frequency, window)
             except UnsupportedRequest:
                 continue
             return idx
-        raise UnsupportedRequest(f"no backend serves {instrument} at {frequency} over {window}")
+        raise UnsupportedRequest(
+            f"no backend serves {instrument} ({asset_class}) at {frequency} over {window}"
+        )

@@ -8,9 +8,18 @@ from scipy.linalg import polar
 from eos.analytics.estimators._nearest_pd import nearest_pd
 
 
-def _is_pd(matrix: np.ndarray, *, eps: float = 1e-8) -> bool:
+def _is_pd(matrix: np.ndarray) -> bool:
+    """Bare Cholesky — no ridge shift.
+
+    This used to read `cholesky(matrix + eps·I)`, mirroring a `+ eps·I` in
+    nearest_pd's own convergence check. Both were wrong in the same
+    direction, so the tests could not see the bug: a returned matrix with a
+    small *negative* eigenvalue passed the shifted check here and failed the
+    bare Cholesky that NMVMCopula actually runs. Callers validate with a bare
+    Cholesky, so the tests must too.
+    """
     try:
-        np.linalg.cholesky(matrix + eps * np.eye(matrix.shape[0]))
+        np.linalg.cholesky(matrix)
         return True
     except np.linalg.LinAlgError:
         return False
@@ -126,6 +135,92 @@ class TestNearestPdProjection:
             0.0,
             atol=0.05,
         )
+
+
+class TestNearestPdPostcondition:
+    """The contract: the result passes a *bare* Cholesky, because that is
+    how NMVMCopula validates a correlation matrix it is handed."""
+
+    @pytest.mark.parametrize(
+        ("name", "raw"),
+        [
+            ("indefinite_triple", np.array([
+                [1.0, 0.9, 0.9],
+                [0.9, 1.0, -0.9],
+                [0.9, -0.9, 1.0],
+            ])),
+            ("near_pd_triple", np.array([
+                [1.0, 0.99, 0.99],
+                [0.99, 1.0, 0.96],
+                [0.99, 0.96, 1.0],
+            ])),
+            ("rank_one", np.ones((3, 3))),
+            ("duplicate_asset", np.array([
+                [1.0, 1.0, 0.5],
+                [1.0, 1.0, 0.5],
+                [0.5, 0.5, 1.0],
+            ])),
+        ],
+    )
+    def test_result_has_strictly_positive_eigenvalues(
+        self, name: str, raw: np.ndarray,
+    ) -> None:
+        # Regression: the indefinite triple used to come back with a
+        # smallest eigenvalue of ≈ -9e-9 — the convergence check tested
+        # `Y + eps·I` but the function returned `Y`. NMVMCopula then raised
+        # "correlation must be positive-definite", so assemble_3asset's
+        # repair path did not repair, it exploded.
+        result = nearest_pd(raw)
+        assert _is_pd(result)
+        assert np.linalg.eigvalsh(result).min() > 0.0
+
+    def test_repaired_matrix_is_accepted_by_nmvm_copula(self) -> None:
+        """End-to-end: the whole point of the repair is that the result can
+        actually be used to build a copula."""
+        from eos.analytics.copulas.nmvm import (
+            MVMixingDistribution,
+            NMVMCopula,
+        )
+
+        repaired = nearest_pd(np.array([
+            [1.0, 0.9, 0.9],
+            [0.9, 1.0, -0.9],
+            [0.9, -0.9, 1.0],
+        ]))
+        copula = NMVMCopula(                       # must not raise
+            correlation=repaired,
+            gamma=np.array([-0.3, -0.3, -0.3]),
+            mixing=MVMixingDistribution(
+                w_values=np.array([0.3, 1.0, 3.0]),
+                pi_values=np.array([0.2, 0.7, 0.1]),
+            ),
+        )
+        assert copula.d == 3
+
+    def test_exhausted_iterations_still_return_pd(self) -> None:
+        """max_iter=1 cannot converge here, but the eigenvalue floor at the
+        end must still deliver something usable rather than a near-miss."""
+        result = nearest_pd(
+            np.array([
+                [1.0, 0.9, 0.9],
+                [0.9, 1.0, -0.9],
+                [0.9, -0.9, 1.0],
+            ]),
+            max_iter=1,
+        )
+        assert _is_pd(result)
+        np.testing.assert_allclose(np.diag(result), 1.0, atol=1e-12)
+
+    def test_repair_is_a_nudge_not_a_rewrite(self) -> None:
+        near = np.array([
+            [1.0, 0.99, 0.99],
+            [0.99, 1.0, 0.96],
+            [0.99, 0.96, 1.0],
+        ])
+        assert np.linalg.eigvalsh(near).min() < 0.0    # genuinely indefinite
+        result = nearest_pd(near)
+        assert _is_pd(result)
+        assert np.linalg.norm(result - near, ord="fro") < 0.05
 
 
 class TestNearestPdErrors:

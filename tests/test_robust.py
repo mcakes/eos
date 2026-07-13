@@ -12,7 +12,6 @@ from eos.analytics.factor_models.robust import (
     suggested_noise_weight,
 )
 from eos.analytics.subspace import subspace_overlap
-from eos.domain.instruments import equity
 from eos.domain.panels import ReturnPanel
 from eos.domain.timeframe import Frequency
 
@@ -21,7 +20,7 @@ def _frame(data: np.ndarray) -> pd.DataFrame:
     return pd.DataFrame(
         data,
         index=pd.bdate_range("2020-01-01", periods=len(data)),
-        columns=[equity(f"S{i:02d}") for i in range(data.shape[1])],
+        columns=[f"S{i:02d}" for i in range(data.shape[1])],
     )
 
 
@@ -110,7 +109,7 @@ def test_events_ranks_the_largest_idiosyncratic_moves() -> None:
 
     # The biggest planted shock should be the biggest reported event.
     row, col = np.unravel_index(np.abs(sparse).argmax(), sparse.shape)
-    assert events.index[0] == (_frame(observed).index[row], equity(f"S{col:02d}"))
+    assert events.index[0] == (_frame(observed).index[row], f"S{col:02d}")
 
 
 def test_robust_pca_downweights_a_crisis_that_ordinary_pca_absorbs() -> None:

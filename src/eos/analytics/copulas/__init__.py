@@ -1,7 +1,7 @@
 """Bivariate copula models for pairwise joint density forecasting."""
 
 from eos.analytics.copulas._dispatch import CopulaKind, build_copula
-from eos.analytics.copulas.base import BivariateCopula, MultivariateCopula
+from eos.analytics.copulas.base import BivariateCopula, Leg, MultivariateCopula
 from eos.analytics.copulas.clayton import (
     ClaytonCopula,
     ClaytonCopulaRecursionFit,
@@ -24,9 +24,12 @@ from eos.analytics.copulas.nmvm import (
 )
 from eos.analytics.copulas.nmvm_multi import (
     NMVMJointFit,
+    NMVMPanelFit,
     assemble_3asset,
     fit_nmvm_joint,
+    fit_nmvm_panel,
 )
+from eos.analytics.copulas.rosenblatt import inverse_rosenblatt, rosenblatt
 from eos.analytics.copulas.skew_t import (
     SkewTCopula,
     SkewTCopulaRecursionFit,
@@ -42,8 +45,12 @@ __all__ = [  # noqa: RUF022 — grouped by copula family, not alphabetical
     # Protocol + dispatch
     "BivariateCopula",
     "MultivariateCopula",
+    "Leg",
     "CopulaKind",
     "build_copula",
+    # Rosenblatt transform (built on the h-functions)
+    "rosenblatt",
+    "inverse_rosenblatt",
     # Gaussian
     "GaussianCopula",
     "GaussianCopulaRecursionFit",
@@ -68,7 +75,10 @@ __all__ = [  # noqa: RUF022 — grouped by copula family, not alphabetical
     "NMVMCopula",
     "NMVMStaticFit",
     "fit_nmvm_static",
-    # NMVM multi-pair joint fitter
+    # NMVM d-asset panel fitter (direct; Σ PD by construction)
+    "NMVMPanelFit",
+    "fit_nmvm_panel",
+    # NMVM multi-pair joint fitter (composite-likelihood fallback)
     "NMVMJointFit",
     "assemble_3asset",
     "fit_nmvm_joint",

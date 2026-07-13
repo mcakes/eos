@@ -11,8 +11,8 @@ Implementation notes for whoever picks this up:
   really does reproduce as-of-date state, including index membership.
 * Batch and rate-limit inside `bars`. The port promises one call, not one
   request; callers already ask for whole universes at once.
-* Translate to `InstrumentId` at the boundary, in a `SymbologyPort` backed by
-  the security master. Do not let vendor tickers past this module.
+* Translate to the canonical symbol at the boundary, in a `SymbologyPort` backed
+  by the security master. Do not let vendor tickers past this module.
 * Wrap in `CachingMarketData` at composition, not here.
 """
 
@@ -20,7 +20,6 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from eos.domain.instruments import InstrumentId
 from eos.domain.panels import BarField, BarPanel
 from eos.domain.timeframe import DateRange, Frequency
 from eos.ports.market_data import Capabilities
@@ -35,7 +34,7 @@ class VendorMarketData:
 
     def bars(
         self,
-        instruments: Sequence[InstrumentId],
+        instruments: Sequence[str],
         window: DateRange,
         frequency: Frequency,
         fields: Sequence[BarField] = (BarField.CLOSE,),

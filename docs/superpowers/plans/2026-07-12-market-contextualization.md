@@ -23,12 +23,16 @@
 **Verification commands** (run at the end of every task):
 
 ```bash
-uv run pytest tests/ -q
+uv run pytest tests/test_themes_*.py tests/test_regression_beta_se.py -q   # plus any suite the task touched
 uv run ruff check src tests
-uv run ruff format --check src tests
+uv run ruff format src/eos/analytics/themes src/eos/domain/themes.py tests/test_themes_*.py
 uv run mypy
 uv run lint-imports
 ```
+
+**Do not run `ruff format --check src tests`.** The repo predates ruff-format: 143 of 215 existing files would be reformatted, so a repo-wide check fails for reasons that have nothing to do with this work. Format only the files this project creates, as above.
+
+**Do not run the full `pytest tests/` suite on every task** — it takes well over ten minutes (the copula and density fits dominate). Run the task's own tests plus any existing suite the task's edits could break (named per-task). The full suite runs once, at the end.
 
 ---
 

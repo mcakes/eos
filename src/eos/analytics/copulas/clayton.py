@@ -11,12 +11,14 @@ from dataclasses import dataclass
 import numpy as np
 from scipy.optimize import minimize
 
+from eos.analytics.copulas._h_numeric import check_leg, orient
 from eos.analytics.copulas._pit import psi_clayton, validate_pit
 from eos.analytics.copulas._theta_recursion import (
     THETA_MAX,
     THETA_MIN,
     iterate_theta,
 )
+from eos.analytics.copulas.base import Leg
 
 _FEASIBILITY_EPS = 1e-4
 
@@ -62,6 +64,24 @@ def _clayton_logpdf(u: float, v: float, theta: float) -> float:
     )
 
 
+def _log_clayton_inner(
+    a: np.ndarray, b: np.ndarray, theta: float,
+) -> np.ndarray:
+    """log(a^-θ + b^-θ - 1), vectorised and overflow-safe.
+
+    a^-θ overflows float64 for modest θ once a is small (θ=30, a=1e-12 already
+    gives 1e360), and THETA_MAX is 1e3. Both a^-θ and b^-θ are ≥ 1 on (0, 1],
+    so factor out the larger: inner = e^hi · (1 + e^(lo-hi) - e^-hi), where
+    every exponent is now ≤ 0. The bracket is positive because inner ≥ 1.
+    """
+    la = -theta * np.log(a)          # = log(a^-θ) ≥ 0
+    lb = -theta * np.log(b)
+    hi = np.maximum(la, lb)
+    lo = np.minimum(la, lb)
+    bracket = 1.0 + np.exp(lo - hi) - np.exp(-hi)
+    return hi + np.log(bracket)
+
+
 @dataclass(frozen=True)
 class ClaytonCopula:
     theta: float
@@ -93,6 +113,46 @@ class ClaytonCopula:
 
     def upper_tail_dependence(self) -> float:
         return 0.0
+
+    def h_func(
+        self, u: np.ndarray, v: np.ndarray, *, given: Leg,
+    ) -> np.ndarray:
+        """∂C/∂cond = cond^(-θ-1) · inner^(-(θ+1)/θ). Clayton is
+        exchangeable, so the direction only swaps the arguments."""
+        target, cond = orient(u, v, given)
+        target = np.clip(target, _UV_EPS, 1.0 - _UV_EPS)
+        cond = np.clip(cond, _UV_EPS, 1.0 - _UV_EPS)
+        theta = self.theta
+        log_h = (
+            (-theta - 1.0) * np.log(cond)
+            - ((theta + 1.0) / theta)
+            * _log_clayton_inner(target, cond, theta)
+        )
+        return np.clip(np.exp(log_h), 0.0, 1.0)
+
+    def h_inv(
+        self, p: np.ndarray, conditioning: np.ndarray, *, given: Leg,
+    ) -> np.ndarray:
+        """Closed form: target = [ (p·c^(θ+1))^(-θ/(θ+1)) + 1 - c^-θ ]^(-1/θ).
+
+        Evaluated in logs for the same overflow reason as the density. Writing
+        X for the bracket (X = target^-θ ≥ 1), factoring e^log_term out of it
+        leaves only non-positive exponents.
+        """
+        check_leg(given)
+        p_arr = np.clip(np.asarray(p, dtype=float), _UV_EPS, 1.0 - _UV_EPS)
+        c = np.clip(
+            np.asarray(conditioning, dtype=float), _UV_EPS, 1.0 - _UV_EPS,
+        )
+        theta = self.theta
+        log_c_pow = -theta * np.log(c)                       # log(c^-θ) ≥ 0
+        log_term = (
+            (-theta / (theta + 1.0)) * np.log(p_arr) + log_c_pow
+        )                                                    # ≥ log_c_pow ≥ 0
+        log_x = log_term + np.log1p(
+            np.exp(-log_term) - np.exp(log_c_pow - log_term),
+        )
+        return np.clip(np.exp(-log_x / theta), 0.0, 1.0)
 
 
 # ---- Time-varying recursion fit -----------------------------------------

@@ -4,6 +4,7 @@ Monte Carlo pricing code."""
 from __future__ import annotations
 
 import math
+from collections.abc import Hashable
 from dataclasses import dataclass
 from typing import Literal
 
@@ -15,8 +16,8 @@ from eos.analytics.copulas.base import BivariateCopula
 
 @dataclass(frozen=True)
 class BivariateDensityForecast:
-    symbol_a: str
-    symbol_b: str
+    symbol_a: Hashable
+    symbol_b: Hashable
     mu_a: float
     mu_b: float
     sigma_a: float

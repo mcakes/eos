@@ -43,7 +43,6 @@ from scipy.spatial.distance import squareform
 from eos.analytics.estimators.correlation import correlation as estimate_correlation
 from eos.analytics.factor_models.selection import detection_threshold, spike_diagnostic
 from eos.domain.factors import FactorReturns
-from eos.domain.instruments import InstrumentId
 from eos.domain.matrices import CorrelationMatrix, CorrelationMethod
 from eos.domain.panels import ReturnKind, ReturnPanel
 
@@ -68,9 +67,9 @@ class Clustering:
     """A hierarchical partition of a universe."""
 
     labels: pd.Series
-    """InstrumentId -> integer cluster id."""
+    """symbol -> integer cluster id."""
     linkage: np.ndarray
-    order: tuple[InstrumentId, ...]
+    order: tuple[str, ...]
     """Dendrogram leaf order — reorder a correlation matrix by this to see blocks."""
     silhouette: float
     method: str
@@ -79,7 +78,7 @@ class Clustering:
     def n_clusters(self) -> int:
         return int(self.labels.nunique())
 
-    def members(self, cluster: int) -> tuple[InstrumentId, ...]:
+    def members(self, cluster: int) -> tuple[str, ...]:
         return tuple(self.labels.index[self.labels == cluster])
 
     def sizes(self) -> dict[int, int]:
@@ -179,7 +178,7 @@ class ClusterFactor:
     """A within-cluster PC1, with its local recoverability certificate."""
 
     cluster_id: int
-    members: tuple[InstrumentId, ...]
+    members: tuple[str, ...]
     loadings: pd.Series
     eigenvalue: float
     variance_explained: float
@@ -223,7 +222,7 @@ class ClusteredFactorModel:
                 "local_threshold": f.detection_threshold,
                 "squared_overlap": f.squared_overlap,
                 "recoverable": f.is_recoverable,
-                "members": ", ".join(m.symbol for m in f.members),
+                "members": ", ".join(f.members),
             }
             for f in self.factors
         ]

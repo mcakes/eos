@@ -8,10 +8,10 @@ is promoted into the domain, via `covariance_matrix_of`.
 
 The protocols are structural (`@runtime_checkable`), so concrete fits satisfy
 them without inheriting. `fit` takes a bare `pd.DataFrame` because the path
-forecasters re-fit on raw rolling windows internally; the columns are
-`InstrumentId`s (pandas treats them as opaque labels), so vendor-neutral identity
-survives end to end. Top-level callers may hand a `ReturnPanel` instead — every
-estimator unwraps it with `as_frame`.
+forecasters re-fit on raw rolling windows internally; the columns are the symbols
+(plain `str`s pandas treats as opaque labels), so identity survives end to end.
+Top-level callers may hand a `ReturnPanel` instead — every estimator unwraps it
+with `as_frame`.
 """
 
 from __future__ import annotations

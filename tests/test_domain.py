@@ -6,24 +6,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from eos.domain.instruments import AssetClass, InstrumentId, equity
 from eos.domain.panels import Panel
 from eos.domain.timeframe import DateRange, Frequency
-
-
-def test_instrument_id_round_trips_through_string() -> None:
-    iid = InstrumentId(AssetClass.INDEX, "SPX")
-    assert InstrumentId.parse(str(iid)) == iid
-
-
-def test_instrument_id_rejects_bare_symbol() -> None:
-    with pytest.raises(ValueError, match="asset_class"):
-        InstrumentId.parse("SPX")
-
-
-def test_macro_series_are_not_tradable() -> None:
-    assert not InstrumentId(AssetClass.MACRO, "CPIAUCSL").is_tradable
-    assert equity("AAPL").is_tradable
 
 
 def test_date_range_is_half_open() -> None:
@@ -45,7 +29,7 @@ def test_intraday_frequencies_annualise_by_session_count() -> None:
 
 
 def _frame(index: pd.Index) -> pd.DataFrame:
-    return pd.DataFrame({equity("A"): np.arange(len(index), dtype=float)}, index=index)
+    return pd.DataFrame({"A": np.arange(len(index), dtype=float)}, index=index)
 
 
 def test_panel_rejects_non_datetime_index() -> None:
@@ -59,9 +43,10 @@ def test_panel_rejects_duplicate_timestamps() -> None:
         Panel(frame=_frame(index), frequency=Frequency.DAILY)
 
 
-def test_panel_rejects_string_columns() -> None:
-    frame = pd.DataFrame({"AAPL": [1.0]}, index=pd.DatetimeIndex(["2024-01-01"]))
-    with pytest.raises(TypeError, match="InstrumentId"):
+def test_panel_rejects_non_string_columns() -> None:
+    # Identity is a plain str symbol; positional/int columns are not labels.
+    frame = pd.DataFrame({0: [1.0]}, index=pd.DatetimeIndex(["2024-01-01"]))
+    with pytest.raises(TypeError, match="str symbols"):
         Panel(frame=frame, frequency=Frequency.DAILY)
 
 
@@ -74,8 +59,8 @@ def test_panel_sorts_its_index_on_construction() -> None:
 def test_dropna_instruments_removes_thin_columns() -> None:
     index = pd.bdate_range("2024-01-01", periods=100)
     frame = pd.DataFrame(
-        {equity("FULL"): np.ones(100), equity("THIN"): [1.0] * 50 + [np.nan] * 50},
+        {"FULL": np.ones(100), "THIN": [1.0] * 50 + [np.nan] * 50},
         index=index,
     )
     panel = Panel(frame=frame, frequency=Frequency.DAILY).dropna_instruments(0.95)
-    assert panel.instruments == (equity("FULL"),)
+    assert panel.instruments == ("FULL",)

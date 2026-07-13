@@ -15,7 +15,6 @@ from eos.analytics.factor_models.selection import (
     spike_diagnostic,
     tracy_widom_edge,
 )
-from eos.domain.instruments import equity
 from eos.domain.matrices import CorrelationMethod
 from eos.domain.panels import ReturnPanel
 from eos.domain.timeframe import Frequency
@@ -26,7 +25,7 @@ def _panel(data: np.ndarray) -> ReturnPanel:
         frame=pd.DataFrame(
             data,
             index=pd.bdate_range("2020-01-01", periods=len(data)),
-            columns=[equity(f"S{i:03d}") for i in range(data.shape[1])],
+            columns=[f"S{i:03d}" for i in range(data.shape[1])],
         ),
         frequency=Frequency.DAILY,
     )

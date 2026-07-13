@@ -19,7 +19,7 @@ from pathlib import Path
 import pandas as pd
 import pyarrow.dataset as ds
 
-from eos.domain.instruments import AssetClass, InstrumentId
+from eos.domain.instruments import AssetClass
 from eos.domain.panels import BarField, BarPanel
 from eos.domain.timeframe import DateRange, Frequency
 from eos.ports.market_data import Capabilities, MarketDataError
@@ -52,12 +52,12 @@ class ParquetMarketData:
 
     def bars(
         self,
-        instruments: Sequence[InstrumentId],
+        instruments: Sequence[str],
         window: DateRange,
         frequency: Frequency,
         fields: Sequence[BarField] = (BarField.CLOSE,),
     ) -> BarPanel:
-        CAPABILITIES.check(instruments, frequency, window)
+        CAPABILITIES.check(frequency, window)
         unknown = set(fields) - CAPABILITIES.fields
         if unknown:
             raise MarketDataError(f"Parquet store does not serve fields {sorted(unknown)}")
@@ -65,10 +65,10 @@ class ParquetMarketData:
         start = pd.Timestamp(window.start, tz="UTC")
         end = pd.Timestamp(window.end, tz="UTC")  # half-open [start, end)
 
-        columns: dict[tuple[InstrumentId, BarField], pd.Series] = {}
-        missing: list[InstrumentId] = []
+        columns: dict[tuple[str, BarField], pd.Series] = {}
+        missing: list[str] = []
         for instrument in instruments:
-            frame = self._load_symbol(instrument.symbol, list(fields), start, end)
+            frame = self._load_symbol(instrument, list(fields), start, end)
             if frame is None:
                 missing.append(instrument)
                 continue

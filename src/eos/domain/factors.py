@@ -6,7 +6,6 @@ from dataclasses import dataclass
 
 import pandas as pd
 
-from eos.domain.instruments import InstrumentId
 from eos.domain.timeframe import Frequency
 
 
@@ -33,7 +32,7 @@ class Exposures:
     """Betas of one target on a factor set, plus the fit diagnostics needed to
     judge whether an attribution built on them means anything."""
 
-    target: InstrumentId
+    target: str
     betas: pd.Series
     alpha: float
     r_squared: float
@@ -51,7 +50,7 @@ class Exposures:
 class Attribution:
     """A single period's move, decomposed."""
 
-    target: InstrumentId
+    target: str
     as_of: pd.Timestamp
     total_return: float
     contributions: pd.Series

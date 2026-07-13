@@ -25,7 +25,6 @@ from datetime import time, timedelta
 import numpy as np
 import pandas as pd
 
-from eos.domain.instruments import InstrumentId
 from eos.domain.panels import BarField, BarPanel
 from eos.domain.timeframe import DateRange, Frequency
 from eos.ports.market_data import Capabilities, MarketDataPort, UnsupportedRequest
@@ -74,7 +73,7 @@ class SyntheticIntradayMarketData:
 
     def bars(
         self,
-        instruments: Sequence[InstrumentId],
+        instruments: Sequence[str],
         window: DateRange,
         frequency: Frequency,
         fields: Sequence[BarField] = (BarField.CLOSE,),
@@ -94,7 +93,7 @@ class SyntheticIntradayMarketData:
         if first == 0:
             raise UnsupportedRequest(f"no daily close before {window.start} to bridge from")
 
-        columns: dict[tuple[InstrumentId, BarField], pd.Series] = {}
+        columns: dict[tuple[str, BarField], pd.Series] = {}
         for instrument in instruments:
             ohlcv = self._simulate(instrument, closes[instrument], first, frequency)
             for field in fields:
@@ -107,11 +106,11 @@ class SyntheticIntradayMarketData:
         return BarPanel(frame=frame.sort_index(), frequency=frequency)
 
     def _simulate(
-        self, instrument: InstrumentId, closes: pd.Series, first: int, frequency: Frequency
+        self, instrument: str, closes: pd.Series, first: int, frequency: Frequency
     ) -> dict[BarField, pd.Series]:
         # Seeded off the symbol, so a given name always produces the same path:
         # a flapping fixture is worse than no fixture.
-        rng = np.random.default_rng(self._seed ^ zlib.crc32(instrument.symbol.encode()))
+        rng = np.random.default_rng(self._seed ^ zlib.crc32(instrument.encode()))
 
         bars_per_day = _SESSION_MINUTES // _BAR_MINUTES[frequency]
         bar_delta = pd.Timedelta(minutes=_BAR_MINUTES[frequency])

@@ -10,7 +10,7 @@ BivariateDensityForecast per timestamp.
 """
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Hashable, Iterator
 from dataclasses import dataclass
 from typing import Literal
 
@@ -33,16 +33,18 @@ from eos.analytics.copulas.nmvm import (
 from eos.analytics.copulas.student_t import fit_student_t_copula_recursion
 from eos.analytics.density.pairwise import BivariateDensityForecast
 from eos.analytics.estimators._garch_marginals import GARCHParams
+from eos.analytics.estimators.base import as_frame
 from eos.analytics.forecasters._garch_univariate import (
     fit_univariate_garch,
     step_variance,
 )
+from eos.domain.panels import ReturnPanel
 
 
 @dataclass(frozen=True)
 class _FittedPairCopulaGARCH:
-    symbol_a: str
-    symbol_b: str
+    symbol_a: Hashable
+    symbol_b: Hashable
     n_obs: int
     copula_kind: CopulaKind
 
@@ -161,7 +163,8 @@ class PairCopulaGARCHForecaster:
         self._mixing = mixing
         self._gamma_mode = gamma_mode
 
-    def fit(self, returns: pd.DataFrame) -> _FittedPairCopulaGARCH:
+    def fit(self, returns: ReturnPanel | pd.DataFrame) -> _FittedPairCopulaGARCH:
+        returns = as_frame(returns)
         if returns.shape[1] != 2:
             raise ValueError(
                 f"returns must have exactly 2 columns; got {returns.shape[1]}"
@@ -169,9 +172,11 @@ class PairCopulaGARCHForecaster:
         arr = returns.to_numpy(dtype=float)
         if not np.isfinite(arr).all():
             raise ValueError("returns must be finite (no NaN/inf)")
-        sym_a, sym_b = (str(c) for c in returns.columns)
-        fit_a = fit_univariate_garch(returns.iloc[:, 0], symbol=sym_a)
-        fit_b = fit_univariate_garch(returns.iloc[:, 1], symbol=sym_b)
+        # Preserve the original column labels for identity; the GARCH marginal
+        # plumbing wants the plain symbol name for its per-leg keys.
+        label_a, label_b = returns.columns[0], returns.columns[1]
+        fit_a = fit_univariate_garch(returns.iloc[:, 0], symbol=str(label_a))
+        fit_b = fit_univariate_garch(returns.iloc[:, 1], symbol=str(label_b))
         # Standardized residuals -> PIT through Phi.
         z_a = fit_a.std_residuals
         z_b = fit_b.std_residuals
@@ -200,7 +205,7 @@ class PairCopulaGARCHForecaster:
             ))
             psi_last = psi_for(self._copula_kind, float(u[-1]), float(v[-1]), df=df)
             return _FittedPairCopulaGARCH(
-                symbol_a=sym_a, symbol_b=sym_b, n_obs=len(returns),
+                symbol_a=label_a, symbol_b=label_b, n_obs=len(returns),
                 copula_kind=self._copula_kind,
                 params_a=fit_a.params, params_b=fit_b.params,
                 h_next_a=h_next_a, h_next_b=h_next_b,
@@ -220,7 +225,7 @@ class PairCopulaGARCHForecaster:
             ))
             psi_last = psi_for(self._copula_kind, float(u[-1]), float(v[-1]), df=df)
             return _FittedPairCopulaGARCH(
-                symbol_a=sym_a, symbol_b=sym_b, n_obs=len(returns),
+                symbol_a=label_a, symbol_b=label_b, n_obs=len(returns),
                 copula_kind=self._copula_kind,
                 params_a=fit_a.params, params_b=fit_b.params,
                 h_next_a=h_next_a, h_next_b=h_next_b,
@@ -242,7 +247,7 @@ class PairCopulaGARCHForecaster:
             psi_last = psi_for(self._copula_kind, float(u[-1]), float(v[-1]))
             theta_tilde_last = float(np.log(cfit_theta.theta_trajectory[-1]))
             return _FittedPairCopulaGARCH(
-                symbol_a=sym_a, symbol_b=sym_b, n_obs=len(returns),
+                symbol_a=label_a, symbol_b=label_b, n_obs=len(returns),
                 copula_kind=self._copula_kind,
                 params_a=fit_a.params, params_b=fit_b.params,
                 h_next_a=h_next_a, h_next_b=h_next_b,
@@ -266,7 +271,7 @@ class PairCopulaGARCHForecaster:
                 df=df, alpha_a=sfit.alpha_a, alpha_b=sfit.alpha_b,
             )
             return _FittedPairCopulaGARCH(
-                symbol_a=sym_a, symbol_b=sym_b, n_obs=len(returns),
+                symbol_a=label_a, symbol_b=label_b, n_obs=len(returns),
                 copula_kind=self._copula_kind,
                 params_a=fit_a.params, params_b=fit_b.params,
                 h_next_a=h_next_a, h_next_b=h_next_b,
@@ -286,7 +291,7 @@ class PairCopulaGARCHForecaster:
                 pit, mixing=self._mixing, gamma_mode=self._gamma_mode,
             )
             return _FittedPairCopulaGARCH(
-                symbol_a=sym_a, symbol_b=sym_b, n_obs=len(returns),
+                symbol_a=label_a, symbol_b=label_b, n_obs=len(returns),
                 copula_kind=self._copula_kind,
                 params_a=fit_a.params, params_b=fit_b.params,
                 h_next_a=h_next_a, h_next_b=h_next_b,

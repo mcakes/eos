@@ -6,6 +6,7 @@ import pytest
 from scipy.stats import norm
 
 from eos.analytics.copulas.nmvm import MVMixingDistribution
+from eos.analytics.evaluation.diagnostics_density import model_joint_exceedance
 
 
 def _default_mixing() -> MVMixingDistribution:
@@ -396,32 +397,26 @@ class TestNmvmCopulaBivariateSurface:
         with pytest.raises(ValueError, match="d=2"):
             c.upper_tail_dependence()
 
-    def test_tail_dep_in_unit_interval(self) -> None:
+    def test_tail_dependence_is_zero_by_construction(self) -> None:
+        """A finite mixture of Gaussians has Gaussian tails, so λ = 0 — always,
+        for any (rho, gamma, mixing). Not an estimate; a consequence of the
+        model. `tests/test_copulas_tail_dependence.py` derives it from the
+        density independently.
+        """
         c = self._c_d2()
-        lam_l = c.lower_tail_dependence()
-        lam_u = c.upper_tail_dependence()
-        assert 0.0 <= lam_l <= 1.0
-        assert 0.0 <= lam_u <= 1.0
+        assert c.lower_tail_dependence() == 0.0
+        assert c.upper_tail_dependence() == 0.0
 
-    def test_tail_dep_near_zero_for_gaussian_collapse(self) -> None:
-        eps = 1e-7
-        mix = MVMixingDistribution(
-            w_values=np.array([0.3, 1.0, 3.0]),
-            pi_values=np.array([eps, 1.0 - 2 * eps, eps]),
-        )
-        c = NMVMCopula(
-            correlation=np.array([[1.0, 0.4], [0.4, 1.0]]),
-            gamma=np.array([0.0, 0.0]),
-            mixing=mix,
-        )
-        # Gaussian collapse: λ should be low for ρ < 1.
-        # MC at q=0.01 with n=500k gives ~9% finite-sample bias even for a
-        # true Gaussian copula, so the threshold is set conservatively at 0.15.
-        assert c.lower_tail_dependence() < 0.15
-        assert c.upper_tail_dependence() < 0.15
+    def test_joint_exceedance_grows_with_w_high(self) -> None:
+        """The property the old `test_tail_dep_grows_with_w_high` was after, put
+        where it actually lives.
 
-    def test_tail_dep_grows_with_w_high(self) -> None:
-        def _lam_l(w_high: float) -> float:
+        A heavier stress regime really does fatten the joint lower corner — but
+        that shows up in the *finite-q* exceedance, not in λ (which is zero
+        whatever w_high is). This is the correlation skew the NMVM exists to
+        model, and it is the reason the old λ number looked meaningful.
+        """
+        def _exceedance(w_high: float) -> float:
             mix = MVMixingDistribution(
                 w_values=np.array([0.3, 1.0, w_high]),
                 pi_values=np.array([0.2, 0.7, 0.1]),
@@ -431,10 +426,11 @@ class TestNmvmCopulaBivariateSurface:
                 gamma=np.array([-0.5, -0.3]),
                 mixing=mix,
             )
-            return c.lower_tail_dependence()
-        # Monotonicity in w_high (loose, since MC has noise).
-        assert _lam_l(2.0) <= _lam_l(5.0) + 0.02
-        assert _lam_l(5.0) <= _lam_l(10.0) + 0.02
+            curve = model_joint_exceedance(c, quantiles=np.array([0.01]))
+            return float(curve["lambda_lower"].iloc[0])
+
+        # Deterministic quadrature, so this can be strict — no MC noise slack.
+        assert _exceedance(2.0) < _exceedance(5.0) < _exceedance(10.0)
 
 
 def test_public_exports_from_copulas_package() -> None:

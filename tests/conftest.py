@@ -1,20 +1,20 @@
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import date
 
 import numpy as np
 import pandas as pd
 import pytest
 
-from eos.domain.instruments import AssetClass, InstrumentId, equity
+from eos.domain.instruments import AssetClass
 from eos.domain.panels import BarField, BarPanel, ReturnKind, ReturnPanel
 from eos.domain.timeframe import DateRange, Frequency
 from eos.ports.market_data import Capabilities
 
-MARKET = InstrumentId(AssetClass.EQUITY, "MKT")
-TECH = InstrumentId(AssetClass.EQUITY, "TECH")
-TARGET = InstrumentId(AssetClass.INDEX, "TGT")
+MARKET = "MKT"
+TECH = "TECH"
+TARGET = "TGT"
 
 TRUE_BETAS = {MARKET: 1.10, TECH: 0.40}
 
@@ -50,12 +50,12 @@ class FakeMarketData:
 
     def bars(
         self,
-        instruments: Sequence[InstrumentId],
+        instruments: Sequence[str],
         window: DateRange,
         frequency: Frequency,
         fields: Sequence[BarField] = (BarField.CLOSE,),
     ) -> BarPanel:
-        self.capabilities.check(instruments, frequency, window)
+        self.capabilities.check(frequency, window)
         frame = self.prices.loc[
             (self.prices.index >= pd.Timestamp(window.start))
             & (self.prices.index < pd.Timestamp(window.end)),
@@ -73,8 +73,8 @@ def fake_market() -> FakeMarketData:
 
 # A known covariance DGP for the covariance/forecasting stack (ported from covmgr).
 # Returns are drawn i.i.d. from `COV_TRUE`, so a good estimator recovers it and any
-# CovarianceMatrix built from it is PSD with InstrumentId identity intact.
-COV_IDS = (equity("AAA"), equity("BBB"), equity("CCC"))
+# CovarianceMatrix built from it is PSD with symbol identity intact.
+COV_IDS = ("AAA", "BBB", "CCC")
 COV_TRUE = np.array(
     [
         [4.0e-4, 1.2e-4, 6.0e-5],
@@ -91,3 +91,58 @@ def known_covariance_panel() -> ReturnPanel:
     draws = rng.multivariate_normal(np.zeros(3), COV_TRUE, size=600)
     frame = pd.DataFrame(draws, index=index, columns=list(COV_IDS))
     return ReturnPanel(frame=frame, frequency=Frequency.DAILY, kind=ReturnKind.LOG)
+
+
+# ---- The nested constant-parameter null, for dynamic-copula recursion tests ----
+#
+# A dynamic copula recursion (Patton-style) nests a *constant-parameter* copula:
+# set alpha = 0 and the dependence parameter stops responding to psi_t. So the
+# honest question "did the fitter actually learn the dynamics, or did it just
+# find the average level?" is a likelihood-ratio test against that null.
+#
+# This matters because parameter tolerances alone cannot answer it. omega is only
+# weakly identified when beta -> 1 (omega and the long-run level are near-
+# collinear), so no defensible single-sample tolerance on omega can exclude
+# omega = 0 — which is why the tolerances in these tests drifted so wide that a
+# fitter returning alpha = 0 would sail through. The LR statistic separates
+# cleanly where the tolerances cannot: measured across seeds it runs 24-166 on
+# genuinely time-varying data and 0.0-0.8 on constant-parameter data.
+
+
+def constant_copula_max_log_likelihood(
+    u: np.ndarray,
+    v: np.ndarray,
+    build: Callable[..., object],
+    x0: Sequence[float],
+    bounds: Sequence[tuple[float, float]],
+) -> float:
+    """Maximised log-likelihood of the constant-parameter copula `build(*params)`.
+
+    The null model a dynamic recursion must beat. `build` takes the constant
+    dependence parameter(s) and returns a copula exposing `logpdf_uv`.
+    """
+    from scipy.optimize import minimize
+
+    def negative_log_likelihood(params: np.ndarray) -> float:
+        try:
+            copula = build(*params)
+        except ValueError:
+            return 1e12
+        total = sum(
+            copula.logpdf_uv(float(a), float(b))  # type: ignore[attr-defined]
+            for a, b in zip(u, v, strict=True)
+        )
+        return -total if np.isfinite(total) else 1e12
+
+    result = minimize(
+        negative_log_likelihood, x0=np.asarray(x0, dtype=float),
+        bounds=list(bounds), method="L-BFGS-B",
+    )
+    return -float(result.fun)
+
+
+def likelihood_ratio(dynamic_log_likelihood: float, null_log_likelihood: float) -> float:
+    """2*(ll_dynamic - ll_null). Two extra free parameters, so ~chi2_2 under the
+    null: 13.8 at p=0.001. The tests below require > 15, which every dynamic fit
+    clears by a wide margin while constant-parameter data never approaches it."""
+    return 2.0 * (dynamic_log_likelihood - null_log_likelihood)

@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Protocol, runtime_checkable
 
-from eos.domain.instruments import AssetClass, InstrumentId
+from eos.domain.instruments import AssetClass
 from eos.domain.panels import BarField, BarPanel
 from eos.domain.timeframe import DateRange, Frequency
 
@@ -44,17 +44,20 @@ class Capabilities:
     """True if the adapter reproduces what was knowable at `as_of` — no restatements,
     no survivorship. Free sources are never point-in-time; assume False and say so."""
 
-    def check(
-        self, instruments: Sequence[InstrumentId], frequency: Frequency, window: DateRange
-    ) -> None:
+    def serves(self, asset_class: AssetClass) -> bool:
+        """Whether this adapter admits the asset class. The router resolves a
+        symbol's class through `ReferenceDataPort` and asks this — asset class is
+        no longer carried on the instrument identity, so it cannot be read off it."""
+        return asset_class in self.asset_classes
+
+    def check(self, frequency: Frequency, window: DateRange) -> None:
+        """Validate a request's frequency and time span. Asset-class admission is
+        the router's decision (see `serves`); everything here is symbol-agnostic."""
         if frequency not in self.frequencies:
             raise UnsupportedRequest(
                 f"frequency {frequency} not served; available: "
                 f"{sorted(f.value for f in self.frequencies)}"
             )
-        unsupported = {i.asset_class for i in instruments} - self.asset_classes
-        if unsupported:
-            raise UnsupportedRequest(f"asset classes not served: {sorted(unsupported)}")
         if self.earliest and window.start < self.earliest:
             raise UnsupportedRequest(f"history begins {self.earliest}, asked for {window.start}")
         cap = (self.max_lookback_days or {}).get(frequency)
@@ -71,7 +74,7 @@ class MarketDataPort(Protocol):
 
     def bars(
         self,
-        instruments: Sequence[InstrumentId],
+        instruments: Sequence[str],
         window: DateRange,
         frequency: Frequency,
         fields: Sequence[BarField] = (BarField.CLOSE,),

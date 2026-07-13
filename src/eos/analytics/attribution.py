@@ -10,7 +10,6 @@ import pandas as pd
 from eos.analytics.regression import weighted_ols
 from eos.analytics.returns import exponential_weights
 from eos.domain.factors import Attribution, Exposures, FactorReturns
-from eos.domain.instruments import InstrumentId
 
 
 class InsufficientHistory(ValueError):
@@ -34,7 +33,7 @@ def estimate_exposures(
     target: pd.Series,
     factors: FactorReturns,
     *,
-    target_id: InstrumentId,
+    target_id: str,
     half_life: int | None = 63,
     min_obs: int = 60,
 ) -> Exposures:
@@ -68,7 +67,7 @@ def attribute(
     factors: FactorReturns,
     as_of: pd.Timestamp,
     *,
-    target_id: InstrumentId,
+    target_id: str,
     lookback: int = 252,
     half_life: int | None = 63,
     min_obs: int = 60,

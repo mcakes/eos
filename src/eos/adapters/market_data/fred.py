@@ -14,7 +14,7 @@ from datetime import date
 import pandas as pd
 from pandas_datareader import data as pdr
 
-from eos.domain.instruments import AssetClass, InstrumentId
+from eos.domain.instruments import AssetClass
 from eos.domain.panels import BarField, BarPanel
 from eos.domain.timeframe import DateRange, Frequency
 from eos.ports.market_data import Capabilities, MarketDataError
@@ -37,16 +37,16 @@ class FredMarketData:
 
     def bars(
         self,
-        instruments: Sequence[InstrumentId],
+        instruments: Sequence[str],
         window: DateRange,
         frequency: Frequency,
         fields: Sequence[BarField] = (BarField.CLOSE,),
     ) -> BarPanel:
-        CAPABILITIES.check(instruments, frequency, window)
+        CAPABILITIES.check(frequency, window)
         if set(fields) != {BarField.CLOSE}:
             raise MarketDataError("FRED serves levels only; request CLOSE")
 
-        series_ids = [i.symbol for i in instruments]
+        series_ids = list(instruments)
         raw = pdr.DataReader(series_ids, "fred", window.start, window.end)
         if raw.empty:
             raise MarketDataError(f"FRED returned nothing for {series_ids}")
@@ -56,7 +56,8 @@ class FredMarketData:
         # every regression that touches it.
         raw = raw.ffill()
 
-        frame = raw.rename(columns={i.symbol: i for i in instruments})
-        frame.columns = pd.MultiIndex.from_tuples([(c, BarField.CLOSE) for c in frame.columns])
-        frame.index = pd.DatetimeIndex(frame.index)
-        return BarPanel(frame=frame, frequency=frequency)
+        # The canonical symbol *is* the FRED series id, so the returned columns are
+        # already the symbols; just attach the (symbol, field) level.
+        raw.columns = pd.MultiIndex.from_tuples([(c, BarField.CLOSE) for c in raw.columns])
+        raw.index = pd.DatetimeIndex(raw.index)
+        return BarPanel(frame=raw, frequency=frequency)

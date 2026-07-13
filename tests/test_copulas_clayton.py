@@ -11,6 +11,10 @@ from eos.analytics.copulas.clayton import (
     ClaytonCopulaRecursionFit,
     fit_clayton_copula_recursion,
 )
+from tests.conftest import (
+    constant_copula_max_log_likelihood,
+    likelihood_ratio,
+)
 
 
 def test_clayton_is_frozen_dataclass() -> None:
@@ -132,15 +136,67 @@ def test_clayton_fit_returns_recursion_fit() -> None:
     assert fit.theta_trajectory.shape == (1001,)
 
 
-def test_clayton_fit_recovers_params_within_tolerance() -> None:
-    omega, alpha, beta = 0.05, 0.03, 0.95
-    theta_initial = 2.0
-    u, v = _simulate_clayton_recursion_pits(
-        omega=omega, alpha=alpha, beta=beta, theta_initial=theta_initial,
-        n=3000, seed=1,
+# Simulation and fit are shared: both tests below interrogate the same model.
+_C_TRUTH = {"omega": 0.05, "alpha": 0.03, "beta": 0.95, "theta_initial": 2.0}
+
+
+@pytest.fixture(scope="module")
+def clayton_dynamic_pits() -> tuple[np.ndarray, np.ndarray]:
+    return _simulate_clayton_recursion_pits(**_C_TRUTH, n=3000, seed=1)
+
+
+@pytest.fixture(scope="module")
+def clayton_dynamic_fit(
+    clayton_dynamic_pits: tuple[np.ndarray, np.ndarray],
+) -> ClaytonCopulaRecursionFit:
+    return fit_clayton_copula_recursion(*clayton_dynamic_pits)
+
+
+def _constant_theta_null(u: np.ndarray, v: np.ndarray) -> float:
+    return constant_copula_max_log_likelihood(
+        u, v, lambda theta: ClaytonCopula(theta=float(theta)),
+        [2.0], [(0.05, 20.0)],
     )
+
+
+def test_clayton_fit_recovers_params_within_tolerance(
+    clayton_dynamic_fit: ClaytonCopulaRecursionFit,
+) -> None:
+    """Tolerances are ~3 sampling standard deviations, measured over 12 seeds at
+    this n: sd(omega)=0.022, sd(alpha)=0.007, sd(beta)=0.018.
+
+    The old bounds were all abs=0.1 — for alpha that is *fourteen* sampling sds,
+    and more than three times alpha itself, so a fitter that ignored psi_t and
+    returned alpha = 0 passed. It no longer does: 0.03 > 0.022.
+
+    omega stays loose on purpose. With beta -> 1 it is near-collinear with the
+    long-run level, so its sd (0.022) is comparable to omega itself (0.05) and no
+    single-sample bound can honestly exclude omega = 0. The real guard is the
+    likelihood-ratio test below.
+    """
+    fit = clayton_dynamic_fit
+    assert fit.omega == pytest.approx(_C_TRUTH["omega"], abs=0.07)
+    assert fit.alpha == pytest.approx(_C_TRUTH["alpha"], abs=0.022)  # excludes 0
+    assert fit.beta == pytest.approx(_C_TRUTH["beta"], abs=0.055)    # excludes 0
+
+
+def test_clayton_fit_beats_the_constant_theta_null(
+    clayton_dynamic_pits: tuple[np.ndarray, np.ndarray],
+    clayton_dynamic_fit: ClaytonCopulaRecursionFit,
+) -> None:
+    """The discriminator a loose tolerance cannot be: the recursion nests a
+    constant-theta Clayton at alpha = 0, so a fit that has learned real dynamics
+    must beat that null by more than two parameters' worth of likelihood.
+    Measured 24-52 on time-varying data; ~0 on constant-theta data."""
+    null = _constant_theta_null(*clayton_dynamic_pits)
+    assert likelihood_ratio(clayton_dynamic_fit.log_likelihood, null) > 15.0
+
+
+def test_clayton_fit_finds_no_dynamics_in_constant_theta_data() -> None:
+    """Size half of the pair: draws from a *static* Clayton must not produce a
+    likelihood ratio anywhere near the threshold above, or the power test would
+    merely be detecting overfitting."""
+    samples = ClaytonCopula(theta=2.0).sample(3000, np.random.default_rng(200))
+    u, v = samples[:, 0], samples[:, 1]
     fit = fit_clayton_copula_recursion(u, v)
-    # Generous tolerance: copula recursion fits are noisy.
-    assert fit.omega == pytest.approx(omega, abs=0.1)
-    assert fit.alpha == pytest.approx(alpha, abs=0.1)
-    assert fit.beta == pytest.approx(beta, abs=0.1)
+    assert likelihood_ratio(fit.log_likelihood, _constant_theta_null(u, v)) < 10.0
